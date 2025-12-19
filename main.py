@@ -26,6 +26,7 @@ def main():
         MacroModule(data),
         FNGModule(data)
     ]
+    # test
 
     # 3. User Reports generieren
     for module in modules:
