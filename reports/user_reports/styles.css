@@ -1,0 +1,228 @@
+:root {
+    --bg: #0f172a;
+    --bg-card: #111827;
+    --border: #1f2933;
+    --accent: #3b82f6;
+    --accent-soft: rgba(59, 130, 246, 0.15);
+    --text: #e5e7eb;
+    --text-muted: #9ca3af;
+    --danger: #f97373;
+    --success: #4ade80;
+}
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    margin: 0;
+    padding: 32px 16px 48px;
+    background: radial-gradient(circle at top, #111827 0, #020617 55%, #000 100%);
+    color: var(--text);
+}
+
+.container {
+    max-width: 1080px;
+    margin: 0 auto;
+}
+
+h1 {
+    font-size: 28px;
+    margin-bottom: 8px;
+}
+
+.subtitle {
+    color: var(--text-muted);
+    margin-bottom: 32px;
+    font-size: 14px;
+}
+
+.module-block {
+    background: var(--bg-card);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    padding: 20px 20px 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 18px 45px rgba(0, 0, 0, 0.4);
+}
+
+.module-block h2 {
+    font-size: 18px;
+    margin: 0 0 12px;
+}
+
+.chart-wrapper {
+    margin: 12px 0 20px;
+    background: #020617;
+    border-radius: 10px;
+    padding: 8px;
+    border: 1px solid var(--border);
+}
+
+.chart-wrapper img {
+    width: 100%;
+    max-width: 100%;
+    border-radius: 6px;
+    display: block;
+}
+
+.text-block {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--text);
+}
+
+.text-block p {
+    margin: 0 0 8px;
+}
+
+/* Kerndaten */
+.key-metrics-card {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 20px 20px;
+    margin-bottom: 22px;
+}
+
+.key-metrics-card h3 {
+    margin: 0 0 12px;
+    font-size: 17px;
+    color: var(--accent);
+}
+
+.key-metrics-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.key-metrics-table th {
+    text-align: left;
+    padding: 6px 0;
+    color: var(--text-muted);
+    font-weight: 500;
+    width: 45%;
+}
+
+.key-metrics-table td {
+    padding: 6px 0;
+    color: var(--text);
+}
+
+/* Interpretation Block */
+.interpretation-block {
+    background: rgba(255,255,255,0.02);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px 22px;
+    margin-top: 26px;
+}
+
+.interpretation-block h3 {
+    margin: 0 0 14px;
+    font-size: 17px;
+    color: var(--accent);
+}
+
+.interpretation-block p {
+    margin: 0 0 10px;
+    line-height: 1.6;
+}
+
+/* Pill Badges */
+.pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 500;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid rgba(59, 130, 246, 0.4);
+}
+
+.pill-danger {
+    background: rgba(248, 113, 113, 0.12);
+    color: var(--danger);
+    border-color: rgba(248, 113, 113, 0.5);
+}
+
+.pill-success {
+    background: rgba(74, 222, 128, 0.12);
+    color: var(--success);
+    border-color: rgba(74, 222, 128, 0.45);
+}
+/* Overview: Trade Setup Table */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  margin-top: 10px;
+}
+
+.table th, .table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 13px;
+}
+
+.small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.setup-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.setup-card {
+  background: rgba(255,255,255,0.03);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.setup-header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.setup-title {
+  font-size: 15px;
+  margin: 0;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  row-gap: 6px;
+  column-gap: 10px;
+  font-size: 14px;
+}
+
+.kv .k { color: var(--text-muted); }
+.kv .v { color: var(--text); }
+
+details summary {
+  cursor: pointer;
+  color: var(--accent);
+  margin-top: 10px;
+}
