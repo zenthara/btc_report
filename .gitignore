@@ -1,3 +1,4 @@
 /reports/ai_reports/
 .env
+.ai_devloop_state.json
 /reports/user_reports/
