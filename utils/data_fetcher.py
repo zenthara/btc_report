@@ -231,6 +231,13 @@ def fetch_taapi_support_resistance(
 
     endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
     constructs = [{"indicator": endpoint}]
+    print(
+        "[TAAPI][S/R] Request vorbereiten:",
+        f"endpoint={endpoint}",
+        f"symbol={symbol or SYMBOL}",
+        f"interval={interval or CANDLE_INTERVAL}",
+        f"constructs={constructs}",
+    )
     response = fetch_taapi_bulk(
         constructs,
         symbol=symbol,
@@ -250,7 +257,18 @@ def fetch_taapi_support_resistance(
                 "exchange": TAAPI_EXCHANGE,
             }
         )
+        print(
+            "[TAAPI][S/R] Antwort verarbeitet:",
+            f"endpoint={endpoint}",
+            f"keys={list(annotated.keys())}",
+            f"meta={annotated.get('_meta')}",
+        )
         return annotated
+    print(
+        "[TAAPI][S/R] Keine S/R-Daten im Response gefunden:",
+        f"endpoint={endpoint}",
+        f"raw_keys={(list(response.keys()) if isinstance(response, dict) else type(response))}",
+    )
     return response
 
 
@@ -299,6 +317,12 @@ def fetch_taapi_pattern_and_sr_bulk(
                         "exchange": TAAPI_EXCHANGE,
                     }
                 )
+                print(
+                    "[TAAPI][S/R] Bulk-Antwort verarbeitet:",
+                    f"endpoint={sr_endpoint}",
+                    f"keys={list(sr_payload.keys())}",
+                    f"meta={sr_payload.get('_meta')}",
+                )
                 continue
 
             if slug not in patterns:
@@ -333,6 +357,19 @@ def fetch_taapi_pattern_and_sr_bulk(
                     "exchange": TAAPI_EXCHANGE,
                 }
             )
+            print(
+                "[TAAPI][S/R] Bulk-Fallback genutzt:",
+                f"endpoint={sr_endpoint}",
+                f"keys={list(sr_payload.keys())}",
+                f"meta={sr_payload.get('_meta')}",
+            )
+
+    if sr_payload is None:
+        print(
+            "[TAAPI][S/R] Keine S/R-Daten im Bulk-Response gefunden:",
+            f"endpoint={sr_endpoint}",
+            f"raw_keys={(list(response.keys()) if isinstance(response, dict) else type(response))}",
+        )
 
     return {
         "patterns": {
