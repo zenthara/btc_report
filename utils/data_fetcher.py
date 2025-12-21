@@ -6,7 +6,23 @@ import ccxt
 import pandas as pd
 import requests
 
-from utils.env_utils import SYMBOL, CANDLE_INTERVAL, CANDLE_COUNT, FNG_DAYS
+from utils.env_utils import (
+    SYMBOL,
+    SYMBOL_FUTURES_CCXT,
+    CANDLE_INTERVAL,
+    CANDLE_COUNT,
+    FNG_DAYS,
+    CCXT_EXCHANGE,
+    ENABLE_FINNHUB,
+    ENABLE_FRED,
+    FINNHUB_NEWS_LIMIT,
+    FINNHUB_API_KEY,
+    FINNHUB_CAL_DAYS,
+    FINNHUB_PATTERN_SYMBOL,
+    FINNHUB_PATTERN_RESOLUTION,
+    FINNHUB_PATTERN_RESOLUTIONS_RAW,
+    ENABLE_FINNHUB_FX,
+)
 from utils.timeframe_utils import tf_to_minutes
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -39,7 +55,7 @@ def fetch_btc_price(
     tf = timeframe or CANDLE_INTERVAL
     lim = int(limit) if limit is not None else int(CANDLE_COUNT)
 
-    exchange = ccxt.binance()
+    exchange = _create_ccxt_exchange(CCXT_EXCHANGE)
     ohlcv = exchange.fetch_ohlcv(sym, timeframe=tf, limit=lim)
 
     df = pd.DataFrame(ohlcv, columns=["timestamp", "open", "high", "low", "close", "volume"])
@@ -69,7 +85,7 @@ def fetch_btc_futures_ohlcv(
     Returns DataFrame columns:
       ["timestamp"(datetime UTC), "open","high","low","close","volume"]
     """
-    sym = symbol or os.getenv("SYMBOL_FUTURES_CCXT", "BTC/USDT:USDT")
+    sym = symbol or SYMBOL_FUTURES_CCXT
     tf = timeframe or CANDLE_INTERVAL
     lim = int(limit) if limit is not None else int(CANDLE_COUNT)
 
@@ -120,18 +136,26 @@ def fetch_all_data() -> dict:
     data["open_interest"].attrs["source_period"] = oi_period
 
     # -----------------------------
-    # Finnhub (News + Macro)
+    # Finnhub (News + Macro + Pattern)
     # -----------------------------
-    if os.getenv("ENABLE_FINNHUB", "1") == "1":
+    if ENABLE_FINNHUB:
         try:
             data["finnhub_news_crypto"] = fetch_finnhub_crypto_news(
-                limit=int(os.getenv("FINNHUB_NEWS_LIMIT", "10"))
+                limit=FINNHUB_NEWS_LIMIT
             )
         except Exception as e:
             data["finnhub_news_crypto"] = []
             data["finnhub_news_crypto_error"] = str(e)
 
-    if os.getenv("ENABLE_FRED", "1") == "1":
+        try:
+            data["finnhub_patterns"] = fetch_finnhub_chart_patterns(
+                symbol=FINNHUB_PATTERN_SYMBOL,
+                timeframe=CANDLE_INTERVAL,
+            )
+        except Exception as e:
+            data["finnhub_patterns"] = {"meta": {"error": str(e)}, "signals": [], "points": []}
+
+    if ENABLE_FRED:
         try:
             data["us_m2"] = fetch_us_m2_wm2ns()
         except Exception as e:
@@ -249,19 +273,43 @@ def nearest_supported_timeframe(requested: str, supported: list[str]) -> str:
     return candidates[-1] if candidates else sup[0][0]
 
 
-def _finnhub_get_json(
-    path: str,
-    params: dict | None = None,
-    timeout: int = 15,
-    *,
-    allow_403: bool = False,
-):
-    token = os.getenv(FINNHUB_TOKEN_ENV)
+def _create_ccxt_exchange(name: str):
+    """Create a CCXT exchange client from env with a clear error if unsupported."""
+
+    try:
+        exchange_cls = getattr(ccxt, name.lower())
+    except AttributeError as exc:
+        raise ValueError(f"Unsupported CCXT_EXCHANGE='{name}'") from exc
+
+    return exchange_cls()
+
+
+def _resolve_finnhub_token() -> str:
+    """Resolve Finnhub token using the global env_utils value first."""
+
+    token = FINNHUB_API_KEY
+    if not token:
+        token = os.getenv(FINNHUB_TOKEN_ENV)
+
     if not token:
         raise RuntimeError(f"Missing {FINNHUB_TOKEN_ENV} in environment/.env")
 
+    return token
+
+
+def _finnhub_get_json(
+        path: str,
+        params: dict | None = None,
+        timeout: int = 15,
+        *,
+        allow_403: bool = False,
+):
+    token = _resolve_finnhub_token()
+
     url = FINNHUB_BASE + path
     q = dict(params or {})
+    # Finnhub erlaubt Token sowohl im Header als auch als Query-Parameter
+    q["token"] = token
     headers = {"X-Finnhub-Token": token}
 
     resp = requests.get(url, params=q, headers=headers, timeout=timeout)
@@ -276,6 +324,26 @@ def _finnhub_get_json(
 
     resp.raise_for_status()
     return resp.json()
+
+
+def _finnhub_resolution_from_timeframe(tf: str) -> str:
+    """
+    Mappt das globale Candle-Timeframe auf das Finnhub-Resolution-Format.
+
+    Fallback: 'D'
+    """
+    mapping = {
+        "5m": "5",
+        "15m": "15",
+        "30m": "30",
+        "1h": "60",
+        "2h": "120",
+        "4h": "240",
+        "6h": "360",
+        "12h": "720",
+        "1d": "D",
+    }
+    return mapping.get(tf, "D")
 
 
 
@@ -294,10 +362,11 @@ def fetch_finnhub_crypto_news(limit: int = 10) -> list[dict]:
     return out
 
 
-def fetch_finnhub_economic_calendar(days_ahead: int = 7) -> list[dict]:
+def fetch_finnhub_economic_calendar(days_ahead: int | None = None) -> list[dict]:
     now = datetime.now(timezone.utc)
+    days = FINNHUB_CAL_DAYS if days_ahead is None else days_ahead
     frm = now.date().isoformat()
-    to = (now + pd.Timedelta(days=days_ahead)).date().isoformat()
+    to = (now + pd.Timedelta(days=days)).date().isoformat()
 
     raw = _finnhub_get_json(
         "/calendar/economic",
@@ -334,6 +403,148 @@ def fetch_finnhub_us_yield_curve() -> dict:
 def fetch_finnhub_fx_rates(base: str = "USD") -> dict:
     # Forex Rates :contentReference[oaicite:4]{index=4}
     return _finnhub_get_json("/forex/rates", params={"base": base}, timeout=20)
+
+
+def fetch_finnhub_chart_patterns(
+    symbol: str | None = None,
+    timeframe: str | None = None,
+    *,
+    allow_403: bool = True,
+) -> dict:
+    """
+    Ruft Finnhub Chart-Pattern für das gegebene Symbol ab.
+
+    - nutzt das globale Candle-Timeframe als Priorität, fragt aber mehrere Finnhub-Resolutions ab
+    - liefert die Variante, die Daten enthält und der env-Resolution am nächsten kommt
+    - formatiert {meta, signals, points, meta.attempted_resolutions}
+    """
+
+    sym = symbol or FINNHUB_PATTERN_SYMBOL or "BINANCE:BTCUSDT"
+    tf = timeframe or CANDLE_INTERVAL
+    resolution_override = FINNHUB_PATTERN_RESOLUTION
+    preferred_res = (resolution_override or _finnhub_resolution_from_timeframe(tf)).upper()
+    candidates = _pattern_resolution_candidates(preferred_res)
+
+    results: list[dict] = []
+    for res in candidates:
+        raw = _finnhub_get_json(
+            "/scan/pattern",
+            params={"symbol": sym, "resolution": res},
+            timeout=20,
+            allow_403=allow_403,
+        )
+
+        # Debug-Ausgabe, um die exakte Finnhub-Antwort zu sehen
+        print(f"[Finnhub pattern] resolution={res} response={raw}")
+
+        # Soft-handling: Endpoint blockiert -> leere Struktur, aber Meta behalten
+        if isinstance(raw, dict) and raw.get("_error") == "403_forbidden":
+            error_detail = raw.get("_details")
+            results.append(
+                {
+                    "meta": {
+                        "symbol": sym,
+                        "resolution": res,
+                        "source": "finnhub",
+                        "error": "403_forbidden",
+                        "error_detail": error_detail,
+                    },
+                    "signals": [],
+                    "points": [],
+                }
+            )
+            continue
+
+        signals = []
+        points = []
+        if isinstance(raw, dict):
+            signals = raw.get("signals") or raw.get("patterns") or []
+            points = raw.get("points") or []
+
+        results.append(
+            {
+                "meta": {"symbol": sym, "resolution": res, "source": "finnhub"},
+                "signals": signals,
+                "points": points,
+            }
+        )
+
+    if not results:
+        return {
+            "meta": {
+                "symbol": sym,
+                "resolution": preferred_res,
+                "source": "finnhub",
+                "error": "no_request_made",
+                "attempted_resolutions": candidates,
+            },
+            "signals": [],
+            "points": [],
+        }
+
+    best = _choose_best_pattern_result(results, preferred_res)
+    best.setdefault("meta", {})["attempted_resolutions"] = candidates
+    return best
+
+
+def _pattern_resolution_candidates(preferred_res: str) -> list[str]:
+    """
+    Baut eine Liste möglicher Finnhub-Resolutions (ohne Duplikate).
+
+    - liest FINNHUB_PATTERN_RESOLUTIONS (kommagetrennt) als zusätzliche Reihenfolge
+    - fügt eine konservative Default-Staffel hinzu, falls nichts gesetzt ist
+    - priorisiert die preferred_res aus dem globalen Timeframe
+    """
+
+    env_res = FINNHUB_PATTERN_RESOLUTIONS_RAW
+    if env_res:
+        extra = [r.strip().upper() for r in env_res.split("\n") if r.strip()]  # support newline-separated
+        expanded = []
+        for r in extra:
+            expanded.extend([x.strip().upper() for x in r.split(",") if x.strip()])
+    else:
+        expanded = ["D", "240", "120", "60", "30", "15", "5"]
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for r in [preferred_res] + expanded:
+        if not r:
+            continue
+        r_up = r.upper()
+        if r_up not in seen:
+            ordered.append(r_up)
+            seen.add(r_up)
+    return ordered
+
+
+def _resolution_to_minutes(res: str) -> float:
+    if not res:
+        return float("inf")
+    res_upper = res.upper()
+    mapping = {"D": 1440, "W": 10080, "M": 43200}
+    if res_upper in mapping:
+        return float(mapping[res_upper])
+    try:
+        return float(res_upper)
+    except Exception:
+        return float("inf")
+
+
+def _choose_best_pattern_result(results: list[dict], preferred_res: str) -> dict:
+    """Wählt das Resultat mit Daten und kleinstem Abstands zum bevorzugten Timeframe."""
+
+    preferred_minutes = _resolution_to_minutes(preferred_res)
+
+    def score(item: dict) -> tuple[int, float]:
+        signals = item.get("signals") or []
+        points = item.get("points") or []
+        has_data = 1 if (signals or points) else 0
+        res = (item.get("meta") or {}).get("resolution")
+        distance = abs(_resolution_to_minutes(res) - preferred_minutes)
+        return (-has_data, distance)  # Daten zuerst, dann Nähe an preferred
+
+    sorted_results = sorted(results, key=score)
+    return sorted_results[0]
 
 
 

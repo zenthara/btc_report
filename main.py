@@ -9,6 +9,7 @@ from modules.fng_module import FNGModule
 from modules.liquidation_module import LiquidationModule
 from modules.price_module import PriceModule
 from modules.sqeeze_module import SqueezeModule
+from modules.pattern_module import PatternModule
 from utils.dashboard_builder import generate_index_html
 from utils.data_fetcher import fetch_all_data
 from utils.report_utils import save_ai_report_entry, load_ai_report, save_agent_html_report
@@ -24,7 +25,8 @@ def main():
         LiquidationModule(data),
         SqueezeModule(data),
         MacroModule(data),
-        FNGModule(data)
+        FNGModule(data),
+        PatternModule(data)
     ]
 
     # 3. User Reports generieren

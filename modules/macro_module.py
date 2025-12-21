@@ -17,7 +17,6 @@ from utils.ai_utils import summarize_liquidity_m2_btc, summarize_crypto_news_hea
     summarize_vix_btc
 from utils.timeframe_utils import get_analysis_window_from_btc, align_series_daily_and_clip
 
-import os
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -31,6 +30,7 @@ from utils.ai_utils import (
 )
 from utils.timeframe_utils import get_analysis_window_from_btc, align_series_daily_and_clip
 from utils.plot_utils import should_use_overview
+from utils.env_utils import MACRO_AI_INCLUDE_SERIES
 
 
 class MacroModule(ModuleReport):
@@ -51,7 +51,7 @@ class MacroModule(ModuleReport):
         if getattr(self, "_ai_report_cache", None) is not None:
             return self._ai_report_cache  # type: ignore[attr-defined]
 
-        include_series = os.getenv("MACRO_AI_INCLUDE_SERIES", "0") == "1"
+        include_series = MACRO_AI_INCLUDE_SERIES
 
         generated_at = pd.Timestamp.utcnow().isoformat()
         report: Dict[str, Any] = {
