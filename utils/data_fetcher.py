@@ -94,7 +94,8 @@ def fetch_taapi_pattern_recognition(
     Uses a conservative timeout and surfaces HTTP errors for the caller to handle.
     """
 
-    return fetch_taapi_indicator("patternrecognition", symbol=symbol, interval=interval)
+    # TAAPI endpoint uses camelCase: patternRecognition
+    return fetch_taapi_indicator("patternRecognition", symbol=symbol, interval=interval)
 
 
 def fetch_taapi_support_resistance(
@@ -105,7 +106,8 @@ def fetch_taapi_support_resistance(
     Returns raw JSON structure plus `_meta` for traceability.
     """
 
-    return fetch_taapi_indicator("supportresistance", symbol=symbol, interval=interval)
+    # TAAPI endpoint uses camelCase: supportResistance
+    return fetch_taapi_indicator("supportResistance", symbol=symbol, interval=interval)
 
 # -----------------------------
 # Existing: BTC price + FNG
