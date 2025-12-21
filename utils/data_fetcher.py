@@ -12,7 +12,7 @@ from utils.env_utils import (
     CANDLE_COUNT,
     FNG_DAYS,
     ENABLE_TAAPI,
-    TAAPI_SECRET,
+    TAAPI_API_KEY,
     TAAPI_BASE_URL,
     TAAPI_EXCHANGE,
 )
@@ -37,15 +37,15 @@ def fetch_taapi_indicator(
     extra_params: dict | None = None,
 ):
     """
-    Generic TAAPI.io GET helper. Requires ENABLE_TAAPI=1 and TAAPI_SECRET.
+    Generic TAAPI.io GET helper. Requires ENABLE_TAAPI=1 and TAAPI_API_KEY.
     Returns parsed JSON and enriches it with simple metadata.
     """
 
-    if not TAAPI_SECRET:
-        raise ValueError("TAAPI_SECRET is missing; set env var to enable TAAPI.io")
+    if not TAAPI_API_KEY:
+        raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
 
     params = {
-        "secret": TAAPI_SECRET,
+        "secret": TAAPI_API_KEY,
         "exchange": exchange or TAAPI_EXCHANGE,
         "symbol": symbol or SYMBOL,
         "interval": interval or CANDLE_INTERVAL,
@@ -200,7 +200,7 @@ def fetch_all_data() -> dict:
     # -----------------------------
     # TAAPI.io (optional Pattern/S&R)
     # -----------------------------
-    if ENABLE_TAAPI == "1" and TAAPI_SECRET:
+    if ENABLE_TAAPI == "1" and TAAPI_API_KEY:
         try:
             data["taapi_pattern_recognition"] = fetch_taapi_pattern_recognition()
         except Exception as e:
