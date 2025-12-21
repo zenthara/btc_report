@@ -56,55 +56,67 @@ def _enforce_taapi_rate_limit() -> float:
     return waited
 
 
-def fetch_taapi_indicator(
-    indicator: str,
+def fetch_taapi_bulk(
+    indicators: list[dict],
     *,
     symbol: str | None = None,
     interval: str | None = None,
     exchange: str | None = None,
-    extra_params: dict | None = None,
 ):
     """
-    Minimaler TAAPI.io-Helper, der exakt einen Endpoint per GET aufruft.
+    Sendet einen einzelnen Bulk-Request an TAAPI.io und erlaubt bis zu 20 Berechnungen
+    pro Aufruf (gemäß Free-Plan-Limit: 1 Request pro 15 Sekunden).
 
-    Keine Alias- oder Retry-Logik: der angegebene `indicator` wird unverändert
-    verwendet, der Token (`secret`) als Query-Parameter gesendet.
+    `indicators` ist eine Liste von Konstrukten, die mindestens den Schlüssel
+    `indicator` enthalten. Symbol, Interval und Exchange werden, wenn nicht im
+    Konstrukt angegeben, aus den Standardwerten ergänzt.
     """
 
     if not TAAPI_API_KEY:
         raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
 
-    params = {
-        "secret": TAAPI_API_KEY,
-        "exchange": exchange or TAAPI_EXCHANGE,
-        "symbol": symbol or SYMBOL,
-        "interval": interval or CANDLE_INTERVAL,
-    }
+    enriched_constructs: list[dict] = []
+    for item in indicators:
+        if "indicator" not in item:
+            raise ValueError("Jedes Bulk-Konstrukt benötigt einen 'indicator'-Schlüssel")
+        construct = {
+            "indicator": item["indicator"],
+            "exchange": item.get("exchange") or exchange or TAAPI_EXCHANGE,
+            "symbol": item.get("symbol") or symbol or SYMBOL,
+            "interval": item.get("interval") or interval or CANDLE_INTERVAL,
+        }
+        params = item.get("params") or item.get("parameters")
+        if isinstance(params, dict):
+            construct.update(params)
+        enriched_constructs.append(construct)
 
-    if extra_params:
-        params.update(extra_params)
-
-    url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
-
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
     waited_seconds = _enforce_taapi_rate_limit()
-    response = requests.get(url, params=params, timeout=15)
+    response = requests.post(
+        url,
+        json={"secret": TAAPI_API_KEY, "construct": enriched_constructs},
+        timeout=30,
+    )
     response.raise_for_status()
 
     payload = response.json()
-    payload_meta = {
+    meta = {
         "_meta": {
-            "endpoint": indicator,
-            "symbol": params["symbol"],
-            "interval": params["interval"],
-            "exchange": params["exchange"],
+            "endpoint": "bulk",
             "http_method": response.request.method,
             "rate_limit_wait_seconds": waited_seconds,
+            "requested_indicators": [c.get("indicator") for c in enriched_constructs],
+            "symbol": symbol or SYMBOL,
+            "interval": interval or CANDLE_INTERVAL,
+            "exchange": exchange or TAAPI_EXCHANGE,
         }
     }
+
     if isinstance(payload, dict):
-        payload.update(payload_meta)
+        payload.update(meta)
+        payload.setdefault("data", payload.get("value"))
         return payload
-    return {"data": payload, **payload_meta}
+    return {"data": payload, **meta}
 
 
 def _parse_taapi_patterns_list(raw: str | None) -> list[str]:
@@ -117,9 +129,8 @@ def fetch_taapi_pattern_recognition(
     *, symbol: str | None = None, interval: str | None = None
 ):
     """
-    Fetches individual TAAPI.io candlestick pattern endpoints (e.g., breakaway, engulfing).
-    Uses GET per provider docs and aggregates responses. The pattern set can be overridden
-    via TAAPI_PATTERN_ENDPOINT (single override) or TAAPI_PATTERNS (comma-separated).
+    Holt mehrere Pattern-Erkennungen in **einem** Bulk-Request (max. 20 Berechnungen)
+    und reduziert so die Anzahl der API-Calls auf 1 pro 15 Sekunden.
     """
 
     patterns_from_env = _parse_taapi_patterns_list(TAAPI_PATTERNS)
@@ -129,33 +140,42 @@ def fetch_taapi_pattern_recognition(
     if TAAPI_PATTERN_ENDPOINT:
         patterns = [TAAPI_PATTERN_ENDPOINT]
 
-    responses: list[dict] = []
-    errors: dict[str, str] = {}
+    constructs = [{"indicator": slug} for slug in patterns]
 
-    for pattern_slug in patterns:
-        try:
-            resp = fetch_taapi_indicator(
-                pattern_slug,
-                symbol=symbol,
-                interval=interval,
+    response = fetch_taapi_bulk(
+        constructs,
+        symbol=symbol,
+        interval=interval,
+    )
+
+    data_list = response.get("data") if isinstance(response, dict) else None
+    pattern_payloads: list[dict] = []
+
+    if isinstance(data_list, list):
+        for slug, entry in zip(patterns, data_list):
+            annotated = entry if isinstance(entry, dict) else {"value": entry}
+            annotated.setdefault("_meta", {})
+            annotated["_meta"].update(
+                {
+                    "pattern": slug,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
             )
-            if isinstance(resp, dict):
-                resp.setdefault("_meta", {})["pattern"] = pattern_slug
-                resp.setdefault("pattern", pattern_slug)
-                responses.append(resp)
-            else:
-                responses.append({"pattern": pattern_slug, "value": resp, "_meta": {"pattern": pattern_slug}})
-        except Exception as exc:
-            errors[pattern_slug] = str(exc)
+            annotated.setdefault("pattern", slug)
+            pattern_payloads.append(annotated)
 
     return {
-        "patterns": responses,
-        "errors": errors,
+        "patterns": pattern_payloads,
+        "errors": response.get("errors") if isinstance(response, dict) else {},
         "_meta": {
             "requested_patterns": patterns,
             "symbol": symbol or SYMBOL,
             "interval": interval or CANDLE_INTERVAL,
             "exchange": TAAPI_EXCHANGE,
+            "rate_limit_wait_seconds": response.get("_meta", {}).get("rate_limit_wait_seconds") if isinstance(response, dict) else None,
+            "http_method": response.get("_meta", {}).get("http_method") if isinstance(response, dict) else None,
         },
     }
 
@@ -164,18 +184,109 @@ def fetch_taapi_support_resistance(
     *, symbol: str | None = None, interval: str | None = None
 ):
     """
-    Fetches TAAPI.io support & resistance levels.
-    Returns raw JSON structure plus `_meta` for traceability.
-    Accepts TAAPI_SUPPORT_RESISTANCE_ENDPOINT override for vendor-specific slugs.
+    Holt Support/Resistance über das Pivot-Points-Endpoint per Bulk-Request.
+    Wird intern von `fetch_taapi_pattern_and_sr_bulk` genutzt, bleibt aber als
+    Wrapper für Kompatibilität erhalten, falls separat benötigt.
     """
 
     endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
-
-    return fetch_taapi_indicator(
-        endpoint,
+    constructs = [{"indicator": endpoint}]
+    response = fetch_taapi_bulk(
+        constructs,
         symbol=symbol,
         interval=interval,
     )
+
+    data_list = response.get("data") if isinstance(response, dict) else None
+    if isinstance(data_list, list) and data_list:
+        entry = data_list[0]
+        annotated = entry if isinstance(entry, dict) else {"value": entry}
+        annotated.setdefault("_meta", {})
+        annotated["_meta"].update(
+            {
+                "endpoint": endpoint,
+                "symbol": symbol or SYMBOL,
+                "interval": interval or CANDLE_INTERVAL,
+                "exchange": TAAPI_EXCHANGE,
+            }
+        )
+        return annotated
+    return response
+
+
+def fetch_taapi_pattern_and_sr_bulk(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Holt Pattern-Erkennung **und** Pivot-Point-Support/Resistance in einem einzigen
+    Bulk-Request, um das Free-Plan-Limit (1 Request pro 15s, bis zu 20 Kalkulationen)
+    strikt einzuhalten.
+    """
+
+    patterns_from_env = _parse_taapi_patterns_list(TAAPI_PATTERNS)
+    patterns: list[str] = patterns_from_env or ["breakaway"]
+    if TAAPI_PATTERN_ENDPOINT:
+        patterns = [TAAPI_PATTERN_ENDPOINT]
+
+    sr_endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
+
+    constructs = [{"indicator": slug} for slug in patterns]
+    constructs.append({"indicator": sr_endpoint})
+
+    response = fetch_taapi_bulk(
+        constructs,
+        symbol=symbol,
+        interval=interval,
+    )
+
+    data_list = response.get("data") if isinstance(response, dict) else None
+    pattern_payloads: list[dict] = []
+    sr_payload: dict | None = None
+
+    if isinstance(data_list, list):
+        for slug, entry in zip(patterns, data_list[: len(patterns)]):
+            annotated = entry if isinstance(entry, dict) else {"value": entry}
+            annotated.setdefault("_meta", {})
+            annotated["_meta"].update(
+                {
+                    "pattern": slug,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
+            )
+            annotated.setdefault("pattern", slug)
+            pattern_payloads.append(annotated)
+
+        if len(data_list) > len(patterns):
+            sr_entry = data_list[len(patterns)]
+            sr_payload = sr_entry if isinstance(sr_entry, dict) else {"value": sr_entry}
+            sr_payload.setdefault("_meta", {})
+            sr_payload["_meta"].update(
+                {
+                    "endpoint": sr_endpoint,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
+            )
+
+    return {
+        "patterns": {
+            "patterns": pattern_payloads,
+            "errors": response.get("errors") if isinstance(response, dict) else {},
+            "_meta": {
+                "requested_patterns": patterns,
+                "symbol": symbol or SYMBOL,
+                "interval": interval or CANDLE_INTERVAL,
+                "exchange": TAAPI_EXCHANGE,
+                "rate_limit_wait_seconds": response.get("_meta", {}).get("rate_limit_wait_seconds") if isinstance(response, dict) else None,
+                "http_method": response.get("_meta", {}).get("http_method") if isinstance(response, dict) else None,
+            },
+        },
+        "support_resistance": sr_payload,
+        "raw_response": response,
+    }
 
 # -----------------------------
 # Existing: BTC price + FNG
@@ -286,17 +397,24 @@ def fetch_all_data() -> dict:
     # -----------------------------
     if ENABLE_TAAPI == "1" and TAAPI_API_KEY:
         try:
-            pattern_payload = fetch_taapi_pattern_recognition()
-            data["taapi_pattern_recognition"] = pattern_payload
-            if pattern_payload.get("errors"):
-                data["taapi_pattern_recognition_error"] = "; ".join(
-                    f"{k}: {v}" for k, v in pattern_payload["errors"].items()
-                )
+            bundle = fetch_taapi_pattern_and_sr_bulk()
+            pattern_payload = bundle.get("patterns")
+            if pattern_payload:
+                data["taapi_pattern_recognition"] = pattern_payload
+                if pattern_payload.get("errors"):
+                    data["taapi_pattern_recognition_error"] = "; ".join(
+                        f"{k}: {v}" for k, v in pattern_payload["errors"].items()
+                    )
         except Exception as e:
             data["taapi_pattern_recognition_error"] = str(e)
 
         try:
-            data["taapi_support_resistance"] = fetch_taapi_support_resistance()
+            sr_payload = bundle.get("support_resistance") if 'bundle' in locals() else None
+            if sr_payload:
+                data["taapi_support_resistance"] = sr_payload
+            else:
+                # Falls Bundle keinen SR-Teil liefert, explizit abrufen.
+                data["taapi_support_resistance"] = fetch_taapi_support_resistance()
         except Exception as e:
             data["taapi_support_resistance_error"] = str(e)
 
