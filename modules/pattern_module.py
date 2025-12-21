@@ -150,10 +150,16 @@ class PatternModule(ModuleReport):
     # -------------------------
     def _normalized_signals(self) -> list[dict]:
         raw_signals = []
+        raw_points = []
         if isinstance(self.patterns, dict):
-            raw_signals = self.patterns.get("signals") or []
+            raw_signals = self.patterns.get("signals") or self.patterns.get("patterns") or []
+            raw_points = self.patterns.get("points") or []
         elif isinstance(self.patterns, list):
             raw_signals = self.patterns
+
+        # Finnhub liefert häufig nur "points"; daraus generieren wir robuste Signale
+        if (not raw_signals) and raw_points:
+            raw_signals = self._signals_from_points(raw_points)
 
         norm: list[dict] = []
         for sig in raw_signals:
@@ -164,11 +170,44 @@ class PatternModule(ModuleReport):
                 {
                     "pattern": sig.get("patternname") or sig.get("pattern") or sig.get("name"),
                     "direction": _extract_signal_direction(sig),
-                    "probability": sig.get("probability") or sig.get("confidence"),
+                    "probability": sig.get("probability") or sig.get("confidence") or sig.get("score"),
                     "timestamp": ts,
                 }
             )
         return norm
+
+    def _signals_from_points(self, points: list[dict]) -> list[dict]:
+        """Aggregiert Finnhub-Points in ein einfaches Signallayout (ein Eintrag pro Pattern)."""
+
+        latest: dict[tuple[str | None, str], dict] = {}
+        for pt in points:
+            if not isinstance(pt, dict):
+                continue
+            pattern = pt.get("patternname") or pt.get("patterntype") or pt.get("pattern")
+            direction = _extract_signal_direction(
+                {
+                    "signal": pt.get("patterngroup")
+                    or pt.get("patternsubtype")
+                    or pt.get("patterntype")
+                    or pattern,
+                }
+            )
+            ts = _to_timestamp(pt.get("t") or pt.get("time") or pt.get("timestamp"))
+            key = (pattern, direction)
+            current = latest.get(key)
+            if current is None or (
+                ts is not None
+                and isinstance(current.get("timestamp"), pd.Timestamp)
+                and ts > current["timestamp"]
+            ):
+                latest[key] = {
+                    "pattern": pattern,
+                    "direction": direction,
+                    "probability": pt.get("probability") or pt.get("score"),
+                    "timestamp": ts,
+                }
+
+        return list(latest.values())
 
     def _bias_text(self, bullish: list[dict], bearish: list[dict], *, horizon: str) -> str:
         if not bullish and not bearish:
