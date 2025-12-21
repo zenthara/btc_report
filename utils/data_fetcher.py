@@ -93,9 +93,9 @@ def fetch_taapi_bulk(
 
     url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
     waited_seconds = _enforce_taapi_rate_limit()
-    response = requests.get(
+    response = requests.post(
         url,
-        params={"secret": TAAPI_API_KEY, "construct": json.dumps(enriched_constructs)},
+        json={"secret": TAAPI_API_KEY, "construct": enriched_constructs},
         timeout=30,
     )
     response.raise_for_status()
