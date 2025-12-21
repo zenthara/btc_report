@@ -373,43 +373,132 @@ def fetch_finnhub_chart_patterns(
     """
     Ruft Finnhub Chart-Pattern für das gegebene Symbol ab.
 
-    - nutzt globales Candle-Timeframe, sofern kein spezifisches übergeben wird
-    - formatiert eine robuste Struktur {meta, signals, points, raw_error}
+    - nutzt das globale Candle-Timeframe als Priorität, fragt aber mehrere Finnhub-Resolutions ab
+    - liefert die Variante, die Daten enthält und der env-Resolution am nächsten kommt
+    - formatiert {meta, signals, points, meta.attempted_resolutions}
     """
 
     sym = symbol or os.getenv("FINNHUB_PATTERN_SYMBOL", "BINANCE:BTCUSDT")
     tf = timeframe or CANDLE_INTERVAL
     resolution_override = os.getenv("FINNHUB_PATTERN_RESOLUTION")
-    resolution = resolution_override or _finnhub_resolution_from_timeframe(tf)
+    preferred_res = (resolution_override or _finnhub_resolution_from_timeframe(tf)).upper()
+    candidates = _pattern_resolution_candidates(preferred_res)
 
-    raw = _finnhub_get_json(
-        "/scan/pattern",
-        params={"symbol": sym, "resolution": resolution},
-        timeout=20,
-        allow_403=allow_403,
-    )
+    results: list[dict] = []
+    for res in candidates:
+        raw = _finnhub_get_json(
+            "/scan/pattern",
+            params={"symbol": sym, "resolution": res},
+            timeout=20,
+            allow_403=allow_403,
+        )
 
-    # Wenn Endpoint geblockt ist, geben wir eine leere Struktur zurück
-    if isinstance(raw, dict) and raw.get("_error") == "403_forbidden":
+        # Soft-handling: Endpoint blockiert -> leere Struktur, aber Meta behalten
+        if isinstance(raw, dict) and raw.get("_error") == "403_forbidden":
+            results.append(
+                {
+                    "meta": {
+                        "symbol": sym,
+                        "resolution": res,
+                        "source": "finnhub",
+                        "error": "403_forbidden",
+                    },
+                    "signals": [],
+                    "points": [],
+                }
+            )
+            continue
+
+        signals = []
+        points = []
+        if isinstance(raw, dict):
+            signals = raw.get("signals") or raw.get("patterns") or []
+            points = raw.get("points") or []
+
+        results.append(
+            {
+                "meta": {"symbol": sym, "resolution": res, "source": "finnhub"},
+                "signals": signals,
+                "points": points,
+            }
+        )
+
+    if not results:
         return {
-            "meta": {"symbol": sym, "resolution": resolution, "source": "finnhub", "error": "403_forbidden"},
+            "meta": {
+                "symbol": sym,
+                "resolution": preferred_res,
+                "source": "finnhub",
+                "error": "no_request_made",
+                "attempted_resolutions": candidates,
+            },
             "signals": [],
             "points": [],
         }
 
-    signals = []
-    points = []
+    best = _choose_best_pattern_result(results, preferred_res)
+    best.setdefault("meta", {})["attempted_resolutions"] = candidates
+    return best
 
-    if isinstance(raw, dict):
-        # Finnhub liefert typischerweise "signals" + "points"
-        signals = raw.get("signals") or raw.get("patterns") or []
-        points = raw.get("points") or []
 
-    return {
-        "meta": {"symbol": sym, "resolution": resolution, "source": "finnhub"},
-        "signals": signals,
-        "points": points,
-    }
+def _pattern_resolution_candidates(preferred_res: str) -> list[str]:
+    """
+    Baut eine Liste möglicher Finnhub-Resolutions (ohne Duplikate).
+
+    - liest FINNHUB_PATTERN_RESOLUTIONS (kommagetrennt) als zusätzliche Reihenfolge
+    - fügt eine konservative Default-Staffel hinzu, falls nichts gesetzt ist
+    - priorisiert die preferred_res aus dem globalen Timeframe
+    """
+
+    env_res = os.getenv("FINNHUB_PATTERN_RESOLUTIONS")
+    if env_res:
+        extra = [r.strip().upper() for r in env_res.split("\n") if r.strip()]  # support newline-separated
+        expanded = []
+        for r in extra:
+            expanded.extend([x.strip().upper() for x in r.split(",") if x.strip()])
+    else:
+        expanded = ["D", "240", "120", "60", "30", "15", "5"]
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for r in [preferred_res] + expanded:
+        if not r:
+            continue
+        r_up = r.upper()
+        if r_up not in seen:
+            ordered.append(r_up)
+            seen.add(r_up)
+    return ordered
+
+
+def _resolution_to_minutes(res: str) -> float:
+    if not res:
+        return float("inf")
+    res_upper = res.upper()
+    mapping = {"D": 1440, "W": 10080, "M": 43200}
+    if res_upper in mapping:
+        return float(mapping[res_upper])
+    try:
+        return float(res_upper)
+    except Exception:
+        return float("inf")
+
+
+def _choose_best_pattern_result(results: list[dict], preferred_res: str) -> dict:
+    """Wählt das Resultat mit Daten und kleinstem Abstands zum bevorzugten Timeframe."""
+
+    preferred_minutes = _resolution_to_minutes(preferred_res)
+
+    def score(item: dict) -> tuple[int, float]:
+        signals = item.get("signals") or []
+        points = item.get("points") or []
+        has_data = 1 if (signals or points) else 0
+        res = (item.get("meta") or {}).get("resolution")
+        distance = abs(_resolution_to_minutes(res) - preferred_minutes)
+        return (-has_data, distance)  # Daten zuerst, dann Nähe an preferred
+
+    sorted_results = sorted(results, key=score)
+    return sorted_results[0]
 
 
 
