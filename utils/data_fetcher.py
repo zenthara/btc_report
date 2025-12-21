@@ -37,7 +37,10 @@ def fetch_taapi_indicator(
     extra_params: dict | None = None,
 ):
     """
-    Generic TAAPI.io GET helper. Requires ENABLE_TAAPI=1 and TAAPI_API_KEY.
+    Generic TAAPI.io helper. Requires ENABLE_TAAPI=1 and TAAPI_API_KEY.
+
+    Prefer POST (so the `secret` is sent in the body) and transparently fall
+    back to GET when the endpoint does not support POST.
     Returns parsed JSON and enriches it with simple metadata.
     """
 
@@ -55,15 +58,26 @@ def fetch_taapi_indicator(
         params.update(extra_params)
 
     url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
-    resp = requests.get(url, params=params, timeout=15)
-    resp.raise_for_status()
-    payload = resp.json()
+
+    # send secret in POST body; fall back to GET for endpoints that only support query params
+    response = requests.post(url, data=params, timeout=15)
+    try:
+        response.raise_for_status()
+    except requests.HTTPError:
+        if response.status_code in {404, 405}:
+            response = requests.get(url, params=params, timeout=15)
+            response.raise_for_status()
+        else:
+            raise
+
+    payload = response.json()
     payload_meta = {
         "_meta": {
             "endpoint": indicator,
             "symbol": params["symbol"],
             "interval": params["interval"],
             "exchange": params["exchange"],
+            "http_method": response.request.method,
         }
     }
     if isinstance(payload, dict):

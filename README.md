@@ -28,7 +28,7 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `OPENAI_API_KEY` (optional `OPENAI_MODEL`, `OPENAI_TEMPERATURE`, `OPENAI_TIMEOUT_SECONDS`)
   - `FINNHUB_API_KEY` (für Krypto-News)
   - `FRED_API_KEY` (für Makrodaten)
-  - `TAAPI_API_KEY` (optional; aktiviert mit `ENABLE_TAAPI=1` für PatternModule; synonym `TAAPI_SECRET`)
+- `TAAPI_API_KEY` (optional; aktiviert mit `ENABLE_TAAPI=1` für PatternModule; synonym `TAAPI_SECRET`, ein einzelner Token – kein separates Secret)
 - Konfigurierbare Parameter via `.env` oder Umgebung:
   - Markt: `SYMBOL` (Default `BTC/USDT`), `CANDLE_INTERVAL` (Default `1d`), `CANDLE_COUNT`
   - Liquidationen: `LIQ_TF` (Default `2h`), `LIQ_LOOKBACK_DAYS`
