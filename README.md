@@ -32,7 +32,7 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `TAAPI_PATTERNS` (optional, kommasepariert) legt fest, welche Pattern-Endpunkte per GET abgefragt werden; Default: `breakaway,engulfing,hammer,shootingstar,doji`.
   - Für Support/Resistance/Trend wird per GET `pivotpoints` aufgerufen; Override per `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` möglich.
   - Falls der Provider andere Slugs verwendet, können `TAAPI_PATTERN_ENDPOINT` (einzelner Override) und `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` die Standard-Endpunkte überschreiben.
-  - Free-Plan-Hinweis: 1 Request pro 15 Sekunden (bis zu 20 Berechnungen via Bulk). Begrenze `TAAPI_PATTERNS` entsprechend oder nutze einen höheren Plan, um 429-Fehler zu vermeiden.
+  - Free-Plan-Hinweis: 1 Request pro 15 Sekunden (bis zu 20 Berechnungen via Bulk). Der Code wartet deshalb pro TAAPI-Call 15 Sekunden; bei mehreren Patterns steigt die Laufzeit entsprechend. Begrenze `TAAPI_PATTERNS` oder nutze einen höheren Plan, um 429-Fehler zu vermeiden.
 - Konfigurierbare Parameter via `.env` oder Umgebung:
   - Markt: `SYMBOL` (Default `BTC/USDT`), `CANDLE_INTERVAL` (Default `1d`), `CANDLE_COUNT`
   - Liquidationen: `LIQ_TF` (Default `2h`), `LIQ_LOOKBACK_DAYS`

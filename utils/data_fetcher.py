@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import datetime, timezone
 import math
 from typing import Optional
@@ -31,6 +32,30 @@ FNG_API_URL = "https://api.alternative.me/fng/"
 # -----------------------------
 # TAAPI.io helper
 # -----------------------------
+_TAAPI_RATE_LIMIT_SECONDS = 15
+_last_taapi_call_monotonic: float | None = None
+
+
+def _enforce_taapi_rate_limit() -> float:
+    """Ensure we do not exceed 1 TAAPI request per 15 seconds."""
+
+    global _last_taapi_call_monotonic
+
+    waited = 0.0
+    now = time.monotonic()
+
+    if _last_taapi_call_monotonic is not None:
+        elapsed = now - _last_taapi_call_monotonic
+        remaining = _TAAPI_RATE_LIMIT_SECONDS - elapsed
+        if remaining > 0:
+            time.sleep(remaining)
+            waited = remaining
+            now = time.monotonic()
+
+    _last_taapi_call_monotonic = now
+    return waited
+
+
 def fetch_taapi_indicator(
     indicator: str,
     *,
@@ -60,6 +85,8 @@ def fetch_taapi_indicator(
         params.update(extra_params)
 
     url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
+
+    waited_seconds = _enforce_taapi_rate_limit()
     response = requests.get(url, params=params, timeout=15)
     response.raise_for_status()
 
@@ -71,6 +98,7 @@ def fetch_taapi_indicator(
             "interval": params["interval"],
             "exchange": params["exchange"],
             "http_method": response.request.method,
+            "rate_limit_wait_seconds": waited_seconds,
         }
     }
     if isinstance(payload, dict):
