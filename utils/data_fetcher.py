@@ -120,7 +120,7 @@ def fetch_all_data() -> dict:
     data["open_interest"].attrs["source_period"] = oi_period
 
     # -----------------------------
-    # Finnhub (News + Macro)
+    # Finnhub (News + Macro + Pattern)
     # -----------------------------
     if os.getenv("ENABLE_FINNHUB", "1") == "1":
         try:
@@ -130,6 +130,14 @@ def fetch_all_data() -> dict:
         except Exception as e:
             data["finnhub_news_crypto"] = []
             data["finnhub_news_crypto_error"] = str(e)
+
+        try:
+            data["finnhub_patterns"] = fetch_finnhub_chart_patterns(
+                symbol=os.getenv("FINNHUB_PATTERN_SYMBOL"),
+                timeframe=CANDLE_INTERVAL,
+            )
+        except Exception as e:
+            data["finnhub_patterns"] = {"meta": {"error": str(e)}, "signals": [], "points": []}
 
     if os.getenv("ENABLE_FRED", "1") == "1":
         try:
@@ -250,11 +258,11 @@ def nearest_supported_timeframe(requested: str, supported: list[str]) -> str:
 
 
 def _finnhub_get_json(
-    path: str,
-    params: dict | None = None,
-    timeout: int = 15,
-    *,
-    allow_403: bool = False,
+        path: str,
+        params: dict | None = None,
+        timeout: int = 15,
+        *,
+        allow_403: bool = False,
 ):
     token = os.getenv(FINNHUB_TOKEN_ENV)
     if not token:
@@ -276,6 +284,26 @@ def _finnhub_get_json(
 
     resp.raise_for_status()
     return resp.json()
+
+
+def _finnhub_resolution_from_timeframe(tf: str) -> str:
+    """
+    Mappt das globale Candle-Timeframe auf das Finnhub-Resolution-Format.
+
+    Fallback: 'D'
+    """
+    mapping = {
+        "5m": "5",
+        "15m": "15",
+        "30m": "30",
+        "1h": "60",
+        "2h": "120",
+        "4h": "240",
+        "6h": "360",
+        "12h": "720",
+        "1d": "D",
+    }
+    return mapping.get(tf, "D")
 
 
 
@@ -334,6 +362,54 @@ def fetch_finnhub_us_yield_curve() -> dict:
 def fetch_finnhub_fx_rates(base: str = "USD") -> dict:
     # Forex Rates :contentReference[oaicite:4]{index=4}
     return _finnhub_get_json("/forex/rates", params={"base": base}, timeout=20)
+
+
+def fetch_finnhub_chart_patterns(
+    symbol: str | None = None,
+    timeframe: str | None = None,
+    *,
+    allow_403: bool = True,
+) -> dict:
+    """
+    Ruft Finnhub Chart-Pattern für das gegebene Symbol ab.
+
+    - nutzt globales Candle-Timeframe, sofern kein spezifisches übergeben wird
+    - formatiert eine robuste Struktur {meta, signals, points, raw_error}
+    """
+
+    sym = symbol or os.getenv("FINNHUB_PATTERN_SYMBOL", "BINANCE:BTCUSDT")
+    tf = timeframe or CANDLE_INTERVAL
+    resolution_override = os.getenv("FINNHUB_PATTERN_RESOLUTION")
+    resolution = resolution_override or _finnhub_resolution_from_timeframe(tf)
+
+    raw = _finnhub_get_json(
+        "/scan/pattern",
+        params={"symbol": sym, "resolution": resolution},
+        timeout=20,
+        allow_403=allow_403,
+    )
+
+    # Wenn Endpoint geblockt ist, geben wir eine leere Struktur zurück
+    if isinstance(raw, dict) and raw.get("_error") == "403_forbidden":
+        return {
+            "meta": {"symbol": sym, "resolution": resolution, "source": "finnhub", "error": "403_forbidden"},
+            "signals": [],
+            "points": [],
+        }
+
+    signals = []
+    points = []
+
+    if isinstance(raw, dict):
+        # Finnhub liefert typischerweise "signals" + "points"
+        signals = raw.get("signals") or raw.get("patterns") or []
+        points = raw.get("points") or []
+
+    return {
+        "meta": {"symbol": sym, "resolution": resolution, "source": "finnhub"},
+        "signals": signals,
+        "points": points,
+    }
 
 
 
