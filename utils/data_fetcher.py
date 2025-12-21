@@ -393,6 +393,9 @@ def fetch_finnhub_chart_patterns(
             allow_403=allow_403,
         )
 
+        # Debug-Ausgabe, um die exakte Finnhub-Antwort zu sehen
+        print(f"[Finnhub pattern] resolution={res} response={raw}")
+
         # Soft-handling: Endpoint blockiert -> leere Struktur, aber Meta behalten
         if isinstance(raw, dict) and raw.get("_error") == "403_forbidden":
             results.append(
