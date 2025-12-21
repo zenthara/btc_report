@@ -31,6 +31,7 @@ FNG_API_URL = "https://api.alternative.me/fng/"
 def fetch_taapi_indicator(
     indicator: str,
     *,
+    indicator_aliases: list[str] | None = None,
     symbol: str | None = None,
     interval: str | None = None,
     exchange: str | None = None,
@@ -41,7 +42,8 @@ def fetch_taapi_indicator(
 
     Prefer POST (so the `secret` is sent in the body) and transparently fall
     back to GET when the endpoint does not support POST.
-    Returns parsed JSON and enriches it with simple metadata.
+    Tries a list of indicator aliases (e.g. camelCase und lowercase) to avoid
+    404er wegen Endpunkt-Schreibweise. Returns parsed JSON with metadata.
     """
 
     if not TAAPI_API_KEY:
@@ -57,33 +59,46 @@ def fetch_taapi_indicator(
     if extra_params:
         params.update(extra_params)
 
-    url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
+    # iterate over aliases: try POST first, fall back to GET per alias
+    aliases = indicator_aliases or [indicator]
+    last_error: requests.HTTPError | None = None
 
-    # send secret in POST body; fall back to GET for endpoints that only support query params
-    response = requests.post(url, data=params, timeout=15)
-    try:
-        response.raise_for_status()
-    except requests.HTTPError:
-        if response.status_code in {404, 405}:
-            response = requests.get(url, params=params, timeout=15)
+    for endpoint_slug in aliases:
+        url = f"{TAAPI_BASE_URL.rstrip('/')}/{endpoint_slug}"
+        response = requests.post(url, data=params, timeout=15)
+        try:
             response.raise_for_status()
-        else:
-            raise
+        except requests.HTTPError as exc:
+            last_error = exc
+            if response.status_code in {404, 405}:
+                response = requests.get(url, params=params, timeout=15)
+                try:
+                    response.raise_for_status()
+                except requests.HTTPError as exc_get:
+                    last_error = exc_get
+                    continue
+            else:
+                continue
 
-    payload = response.json()
-    payload_meta = {
-        "_meta": {
-            "endpoint": indicator,
-            "symbol": params["symbol"],
-            "interval": params["interval"],
-            "exchange": params["exchange"],
-            "http_method": response.request.method,
+        payload = response.json()
+        payload_meta = {
+            "_meta": {
+                "endpoint": endpoint_slug,
+                "symbol": params["symbol"],
+                "interval": params["interval"],
+                "exchange": params["exchange"],
+                "http_method": response.request.method,
+            }
         }
-    }
-    if isinstance(payload, dict):
-        payload.update(payload_meta)
-        return payload
-    return {"data": payload, **payload_meta}
+        if isinstance(payload, dict):
+            payload.update(payload_meta)
+            return payload
+        return {"data": payload, **payload_meta}
+
+    # alle Versuche fehlgeschlagen -> letzte Exception erneut werfen
+    if last_error:
+        raise last_error
+    raise RuntimeError("TAAPI-Anfrage fehlgeschlagen (kein Fehlerobjekt vorhanden)")
 
 
 def fetch_taapi_pattern_recognition(
@@ -94,8 +109,13 @@ def fetch_taapi_pattern_recognition(
     Uses a conservative timeout and surfaces HTTP errors for the caller to handle.
     """
 
-    # TAAPI endpoint uses camelCase: patternRecognition
-    return fetch_taapi_indicator("patternRecognition", symbol=symbol, interval=interval)
+    # TAAPI endpoint uses camelCase; wir probieren mehrere Schreibweisen, falls der Provider variiert
+    return fetch_taapi_indicator(
+        "patternRecognition",
+        indicator_aliases=["patternRecognition", "patternrecognition", "pattern-recognition"],
+        symbol=symbol,
+        interval=interval,
+    )
 
 
 def fetch_taapi_support_resistance(
@@ -106,8 +126,13 @@ def fetch_taapi_support_resistance(
     Returns raw JSON structure plus `_meta` for traceability.
     """
 
-    # TAAPI endpoint uses camelCase: supportResistance
-    return fetch_taapi_indicator("supportResistance", symbol=symbol, interval=interval)
+    # TAAPI endpoint uses camelCase; Alias-Varianten abklopfen
+    return fetch_taapi_indicator(
+        "supportResistance",
+        indicator_aliases=["supportResistance", "supportresistance", "support-resistance"],
+        symbol=symbol,
+        interval=interval,
+    )
 
 # -----------------------------
 # Existing: BTC price + FNG
