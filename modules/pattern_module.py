@@ -13,6 +13,9 @@ class PatternModule(ModuleReport):
         self.price_df = data.get("btc_price", pd.DataFrame())
         self.pattern_error = data.get("taapi_pattern_recognition_error")
         self.support_resistance_error = data.get("taapi_support_resistance_error")
+        self.pattern_errors_detail = {}
+        if isinstance(self.patterns, dict) and isinstance(self.patterns.get("errors"), dict):
+            self.pattern_errors_detail = self.patterns.get("errors", {})
 
     def _format_patterns(self) -> list[str]:
         if not self.patterns:
@@ -22,7 +25,9 @@ class PatternModule(ModuleReport):
         raw_patterns = []
 
         if isinstance(self.patterns, dict):
-            if isinstance(self.patterns.get("data"), list):
+            if isinstance(self.patterns.get("patterns"), list):
+                raw_patterns = self.patterns.get("patterns")
+            elif isinstance(self.patterns.get("data"), list):
                 raw_patterns = self.patterns.get("data")
             elif isinstance(self.patterns.get("value"), list):
                 raw_patterns = self.patterns.get("value")
@@ -94,6 +99,9 @@ class PatternModule(ModuleReport):
             status_notes.append("TAAPI_API_KEY/TAAPI_SECRET fehlt")
         if self.pattern_error:
             status_notes.append(f"Pattern-API Fehler: {self.pattern_error}")
+        if self.pattern_errors_detail:
+            detail = "; ".join(f"{k}: {v}" for k, v in self.pattern_errors_detail.items())
+            status_notes.append(f"Pattern-Endpoints mit Fehlern: {detail}")
         if self.support_resistance_error:
             status_notes.append(f"Support/Resistance-API Fehler: {self.support_resistance_error}")
         if not pattern_lines and not any(sr_levels.values()) and not status_notes:

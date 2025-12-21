@@ -29,7 +29,9 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `FINNHUB_API_KEY` (für Krypto-News)
   - `FRED_API_KEY` (für Makrodaten)
 - `TAAPI_API_KEY` (optional; aktiviert mit `ENABLE_TAAPI=1` für PatternModule; synonym `TAAPI_SECRET`, ein einzelner Token – kein separates Secret)
-  - Falls der Provider andere Slugs verwendet, können `TAAPI_PATTERN_ENDPOINT` und `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` die Standard-Endpunkte überschreiben (z. B. `pattern-recognition`, `support-resistance`).
+  - `TAAPI_PATTERNS` (optional, kommasepariert) legt fest, welche Pattern-Endpunkte per GET abgefragt werden; Default: `breakaway,engulfing,hammer,shootingstar,doji`.
+  - Für Support/Resistance/Trend wird per GET `pivotpoints` aufgerufen; Override per `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` möglich.
+  - Falls der Provider andere Slugs verwendet, können `TAAPI_PATTERN_ENDPOINT` (einzelner Override) und `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` die Standard-Endpunkte überschreiben.
 - Konfigurierbare Parameter via `.env` oder Umgebung:
   - Markt: `SYMBOL` (Default `BTC/USDT`), `CANDLE_INTERVAL` (Default `1d`), `CANDLE_COUNT`
   - Liquidationen: `LIQ_TF` (Default `2h`), `LIQ_LOOKBACK_DAYS`

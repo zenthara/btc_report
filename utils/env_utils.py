@@ -43,6 +43,11 @@ TAAPI_BASE_URL = os.getenv("TAAPI_BASE_URL", "https://api.taapi.io")
 TAAPI_EXCHANGE = os.getenv("TAAPI_EXCHANGE", "binance")
 TAAPI_PATTERN_ENDPOINT = os.getenv("TAAPI_PATTERN_ENDPOINT")
 TAAPI_SUPPORT_RESISTANCE_ENDPOINT = os.getenv("TAAPI_SUPPORT_RESISTANCE_ENDPOINT")
+# Comma-separated list of TAAPI pattern endpoints (e.g., "breakaway,engulfing,...")
+TAAPI_PATTERNS = os.getenv(
+    "TAAPI_PATTERNS",
+    "breakaway,engulfing,hammer,shootingstar,doji",
+)
 
 # -------------------------------------------------
 # Timeframe → Minuten (global, konsistent)

@@ -18,6 +18,7 @@ from utils.env_utils import (
     TAAPI_EXCHANGE,
     TAAPI_PATTERN_ENDPOINT,
     TAAPI_SUPPORT_RESISTANCE_ENDPOINT,
+    TAAPI_PATTERNS,
 )
 from utils.timeframe_utils import tf_to_minutes
 
@@ -39,6 +40,8 @@ def fetch_taapi_indicator(
     interval: str | None = None,
     exchange: str | None = None,
     extra_params: dict | None = None,
+    http_method: str = "POST",
+    allow_get_fallback: bool = True,
 ):
     """
     Generic TAAPI.io helper. Requires ENABLE_TAAPI=1 and TAAPI_API_KEY.
@@ -62,19 +65,26 @@ def fetch_taapi_indicator(
     if extra_params:
         params.update(extra_params)
 
-    # iterate over aliases: try POST first, fall back to GET per alias
+    # iterate over aliases using the configured HTTP method (default POST) and optional GET fallback
     aliases = indicator_aliases or [indicator]
     last_error: requests.HTTPError | None = None
 
     for endpoint_slug in aliases:
         url = f"{TAAPI_BASE_URL.rstrip('/')}/{endpoint_slug}"
-        response = requests.post(url, data=params, timeout=15)
+
+        def _do_request(method: str):
+            if method.upper() == "GET":
+                return requests.get(url, params=params, timeout=15)
+            return requests.post(url, data=params, timeout=15)
+
+        # primary attempt
+        response = _do_request(http_method)
         try:
             response.raise_for_status()
         except requests.HTTPError as exc:
             last_error = exc
-            if response.status_code in {404, 405}:
-                response = requests.get(url, params=params, timeout=15)
+            if allow_get_fallback and response.status_code in {404, 405} and http_method.upper() != "GET":
+                response = _do_request("GET")
                 try:
                     response.raise_for_status()
                 except requests.HTTPError as exc_get:
@@ -143,27 +153,61 @@ def _build_indicator_aliases(primary: str, *, extra_aliases: list[str] | None = 
     return ordered
 
 
+def _parse_taapi_patterns_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
 def fetch_taapi_pattern_recognition(
     *, symbol: str | None = None, interval: str | None = None
 ):
     """
-    Fetches TAAPI.io pattern recognition output for the configured symbol/timeframe.
-    Uses a conservative timeout and surfaces HTTP errors for the caller to handle.
-    Accepts TAAPI_PATTERN_ENDPOINT override to support provider-specific slugs.
+    Fetches individual TAAPI.io candlestick pattern endpoints (e.g., breakaway, engulfing).
+    Uses GET per provider docs and aggregates responses. The pattern set can be overridden
+    via TAAPI_PATTERN_ENDPOINT (single override) or TAAPI_PATTERNS (comma-separated).
     """
 
-    # TAAPI endpoint uses camelCase; wir probieren mehrere Schreibweisen, ggf. ergänzt um Env-Override
-    aliases = _build_indicator_aliases(
-        TAAPI_PATTERN_ENDPOINT or "patternRecognition",
-        extra_aliases=["pattern-recognition", "patternrecognition", "pattern", "pr"],
-    )
+    patterns_from_env = _parse_taapi_patterns_list(TAAPI_PATTERNS)
+    patterns: list[str] = patterns_from_env or ["breakaway"]
 
-    return fetch_taapi_indicator(
-        aliases[0],
-        indicator_aliases=aliases,
-        symbol=symbol,
-        interval=interval,
-    )
+    # Allow a single endpoint override to replace the first pattern
+    if TAAPI_PATTERN_ENDPOINT:
+        patterns = [TAAPI_PATTERN_ENDPOINT]
+
+    responses: list[dict] = []
+    errors: dict[str, str] = {}
+
+    for pattern_slug in patterns:
+        aliases = _build_indicator_aliases(pattern_slug)
+        try:
+            resp = fetch_taapi_indicator(
+                aliases[0],
+                indicator_aliases=aliases,
+                symbol=symbol,
+                interval=interval,
+                http_method="GET",
+                allow_get_fallback=False,
+            )
+            if isinstance(resp, dict):
+                resp.setdefault("_meta", {})["pattern"] = pattern_slug
+                resp.setdefault("pattern", pattern_slug)
+                responses.append(resp)
+            else:
+                responses.append({"pattern": pattern_slug, "value": resp, "_meta": {"pattern": pattern_slug}})
+        except Exception as exc:
+            errors[pattern_slug] = str(exc)
+
+    return {
+        "patterns": responses,
+        "errors": errors,
+        "_meta": {
+            "requested_patterns": patterns,
+            "symbol": symbol or SYMBOL,
+            "interval": interval or CANDLE_INTERVAL,
+            "exchange": TAAPI_EXCHANGE,
+        },
+    }
 
 
 def fetch_taapi_support_resistance(
@@ -176,8 +220,8 @@ def fetch_taapi_support_resistance(
     """
 
     aliases = _build_indicator_aliases(
-        TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "supportResistance",
-        extra_aliases=["support-resistance", "supportresistance", "support_resistance", "sr"],
+        TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints",
+        extra_aliases=["pivot-points", "pivotPoints"],
     )
 
     return fetch_taapi_indicator(
@@ -185,6 +229,8 @@ def fetch_taapi_support_resistance(
         indicator_aliases=aliases,
         symbol=symbol,
         interval=interval,
+        http_method="GET",
+        allow_get_fallback=False,
     )
 
 # -----------------------------
@@ -296,7 +342,12 @@ def fetch_all_data() -> dict:
     # -----------------------------
     if ENABLE_TAAPI == "1" and TAAPI_API_KEY:
         try:
-            data["taapi_pattern_recognition"] = fetch_taapi_pattern_recognition()
+            pattern_payload = fetch_taapi_pattern_recognition()
+            data["taapi_pattern_recognition"] = pattern_payload
+            if pattern_payload.get("errors"):
+                data["taapi_pattern_recognition_error"] = "; ".join(
+                    f"{k}: {v}" for k, v in pattern_payload["errors"].items()
+                )
         except Exception as e:
             data["taapi_pattern_recognition_error"] = str(e)
 
