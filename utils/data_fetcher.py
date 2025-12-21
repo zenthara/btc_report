@@ -1,3 +1,4 @@
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -92,9 +93,9 @@ def fetch_taapi_bulk(
 
     url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
     waited_seconds = _enforce_taapi_rate_limit()
-    response = requests.post(
+    response = requests.get(
         url,
-        json={"secret": TAAPI_API_KEY, "construct": enriched_constructs},
+        params={"secret": TAAPI_API_KEY, "construct": json.dumps(enriched_constructs)},
         timeout=30,
     )
     response.raise_for_status()
@@ -405,17 +406,14 @@ def fetch_all_data() -> dict:
                     data["taapi_pattern_recognition_error"] = "; ".join(
                         f"{k}: {v}" for k, v in pattern_payload["errors"].items()
                     )
-        except Exception as e:
-            data["taapi_pattern_recognition_error"] = str(e)
 
-        try:
-            sr_payload = bundle.get("support_resistance") if 'bundle' in locals() else None
+            sr_payload = bundle.get("support_resistance")
             if sr_payload:
                 data["taapi_support_resistance"] = sr_payload
-            else:
-                # Falls Bundle keinen SR-Teil liefert, explizit abrufen.
-                data["taapi_support_resistance"] = fetch_taapi_support_resistance()
+            elif bundle.get("raw_response"):
+                data["taapi_support_resistance_error"] = "Keine S/R-Daten im TAAPI-Bulk-Response"
         except Exception as e:
+            data["taapi_pattern_recognition_error"] = str(e)
             data["taapi_support_resistance_error"] = str(e)
 
     # -----------------------------
