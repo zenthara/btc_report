@@ -106,11 +106,31 @@ def fetch_taapi_bulk(
     url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
     waited_seconds = _enforce_taapi_rate_limit()
 
+    masked_secret = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else TAAPI_API_KEY
+    construct_json = json.dumps(construct_payload)
+    print(
+        "[TAAPI] Bulk-Request vorbereiten:",
+        f"URL={url}",
+        f"secret={masked_secret}",
+        f"exchange={default_exchange}",
+        f"symbol={default_symbol}",
+        f"interval={default_interval}",
+        f"indicators={[entry.get('indicator') for entry in indicator_entries]}",
+        f"warte={waited_seconds:.2f}s",
+    )
+
     response = requests.get(
         url,
-        params={"secret": TAAPI_API_KEY, "construct": json.dumps(construct_payload)},
+        params={"secret": TAAPI_API_KEY, "construct": construct_json},
         timeout=30,
     )
+    print(
+        "[TAAPI] Antwort erhalten:",
+        f"Status={response.status_code}",
+        f"Methode={response.request.method}",
+        f"URL={response.url}",
+    )
+    print("[TAAPI] Response-Body (gekürzt):", response.text[:500])
     response.raise_for_status()
 
     payload = response.json()
