@@ -37,6 +37,17 @@ _TAAPI_RATE_LIMIT_SECONDS = 15
 _last_taapi_call_monotonic: float | None = None
 
 
+def _mask_taapi_secret(text: str | None) -> str | None:
+    if not text:
+        return text
+    if not TAAPI_API_KEY:
+        return text
+    if TAAPI_API_KEY in text:
+        masked = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else "***"
+        return text.replace(TAAPI_API_KEY, masked)
+    return text
+
+
 def _enforce_taapi_rate_limit() -> float:
     """Ensure we do not exceed 1 TAAPI request per 15 seconds."""
 
@@ -129,7 +140,7 @@ def fetch_taapi_bulk(
         "[TAAPI] Antwort erhalten:",
         f"Status={response.status_code}",
         f"Methode={response.request.method}",
-        f"URL={response.url}",
+        f"URL={_mask_taapi_secret(response.url)}",
     )
     print("[TAAPI] Response-Body (gekürzt):", response.text[:500])
     response.raise_for_status()
@@ -139,6 +150,10 @@ def fetch_taapi_bulk(
         "_meta": {
             "endpoint": "bulk",
             "http_method": response.request.method,
+            "request_url": response.url,
+            "request_url_masked": _mask_taapi_secret(response.url),
+            "response_status": response.status_code,
+            "response_text_preview": response.text[:500],
             "rate_limit_wait_seconds": waited_seconds,
             "requested_indicators": [entry.get("indicator") for entry in indicator_entries],
             "symbol": default_symbol,
@@ -244,6 +259,14 @@ def fetch_taapi_support_resistance(
         interval=interval,
     )
 
+    response_meta = response.get("_meta", {}) if isinstance(response, dict) else {}
+    print(
+        "[TAAPI][S/R] Bulk-Response (raw):",
+        f"status={response_meta.get('response_status')}",
+        f"url={_mask_taapi_secret(response_meta.get('request_url'))}",
+        f"text_preview={response_meta.get('response_text_preview')}",
+    )
+
     data_list = response.get("data") if isinstance(response, dict) else None
     if isinstance(data_list, list) and data_list:
         entry = data_list[0]
@@ -295,6 +318,14 @@ def fetch_taapi_pattern_and_sr_bulk(
         constructs,
         symbol=symbol,
         interval=interval,
+    )
+
+    response_meta = response.get("_meta", {}) if isinstance(response, dict) else {}
+    print(
+        "[TAAPI][S/R] Bulk-Response (raw):",
+        f"status={response_meta.get('response_status')}",
+        f"url={_mask_taapi_secret(response_meta.get('request_url'))}",
+        f"text_preview={response_meta.get('response_text_preview')}",
     )
 
     data_list = response.get("data") if isinstance(response, dict) else None
