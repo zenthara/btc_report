@@ -5,7 +5,6 @@ from typing import Optional
 import ccxt
 import pandas as pd
 import requests
-import re
 
 from utils.env_utils import (
     SYMBOL,
@@ -35,21 +34,16 @@ FNG_API_URL = "https://api.alternative.me/fng/"
 def fetch_taapi_indicator(
     indicator: str,
     *,
-    indicator_aliases: list[str] | None = None,
     symbol: str | None = None,
     interval: str | None = None,
     exchange: str | None = None,
     extra_params: dict | None = None,
-    http_method: str = "POST",
-    allow_get_fallback: bool = True,
 ):
     """
-    Generic TAAPI.io helper. Requires ENABLE_TAAPI=1 and TAAPI_API_KEY.
+    Minimaler TAAPI.io-Helper, der exakt einen Endpoint per GET aufruft.
 
-    Prefer POST (so the `secret` is sent in the body) and transparently fall
-    back to GET when the endpoint does not support POST.
-    Tries a list of indicator aliases (e.g. camelCase und lowercase) to avoid
-    404er wegen Endpunkt-Schreibweise. Returns parsed JSON with metadata.
+    Keine Alias- oder Retry-Logik: der angegebene `indicator` wird unverändert
+    verwendet, der Token (`secret`) als Query-Parameter gesendet.
     """
 
     if not TAAPI_API_KEY:
@@ -65,92 +59,24 @@ def fetch_taapi_indicator(
     if extra_params:
         params.update(extra_params)
 
-    # iterate over aliases using the configured HTTP method (default POST) and optional GET fallback
-    aliases = indicator_aliases or [indicator]
-    last_error: requests.HTTPError | None = None
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
+    response = requests.get(url, params=params, timeout=15)
+    response.raise_for_status()
 
-    for endpoint_slug in aliases:
-        url = f"{TAAPI_BASE_URL.rstrip('/')}/{endpoint_slug}"
-
-        def _do_request(method: str):
-            if method.upper() == "GET":
-                return requests.get(url, params=params, timeout=15)
-            return requests.post(url, data=params, timeout=15)
-
-        # primary attempt
-        response = _do_request(http_method)
-        try:
-            response.raise_for_status()
-        except requests.HTTPError as exc:
-            last_error = exc
-            if allow_get_fallback and response.status_code in {404, 405} and http_method.upper() != "GET":
-                response = _do_request("GET")
-                try:
-                    response.raise_for_status()
-                except requests.HTTPError as exc_get:
-                    last_error = exc_get
-                    continue
-            else:
-                continue
-
-        payload = response.json()
-        payload_meta = {
-            "_meta": {
-                "endpoint": endpoint_slug,
-                "aliases_tried": aliases,
-                "symbol": params["symbol"],
-                "interval": params["interval"],
-                "exchange": params["exchange"],
-                "http_method": response.request.method,
-            }
+    payload = response.json()
+    payload_meta = {
+        "_meta": {
+            "endpoint": indicator,
+            "symbol": params["symbol"],
+            "interval": params["interval"],
+            "exchange": params["exchange"],
+            "http_method": response.request.method,
         }
-        if isinstance(payload, dict):
-            payload.update(payload_meta)
-            return payload
-        return {"data": payload, **payload_meta}
-
-    # alle Versuche fehlgeschlagen -> letzte Exception erneut werfen
-    if last_error:
-        raise last_error
-    raise RuntimeError("TAAPI-Anfrage fehlgeschlagen (kein Fehlerobjekt vorhanden)")
-
-
-def _build_indicator_aliases(primary: str, *, extra_aliases: list[str] | None = None) -> list[str]:
-    """Generate a robust set of TAAPI indicator endpoint aliases.
-
-    Handles camelCase, lowercase, dashed, and underscore variants. Accepts
-    optional extra aliases and ensures order is preserved without duplicates.
-    """
-
-    variants: list[str] = []
-    base = primary.strip()
-
-    if base:
-        # raw and lowercase
-        variants.extend([base, base.lower()])
-
-        # dashed/underscore to camel/lower
-        dashed_to_compact = re.sub(r"[-_]+", "", base)
-        variants.extend([dashed_to_compact, dashed_to_compact.lower()])
-
-        # camelCase → dashed
-        camel_to_dash = re.sub(r"(?<!^)(?=[A-Z])", "-", base).lower()
-        variants.append(camel_to_dash)
-
-        # fallback underscore variant
-        variants.append(camel_to_dash.replace("-", "_"))
-
-    if extra_aliases:
-        variants.extend(extra_aliases)
-
-    # remove duplicates while preserving order
-    seen = set()
-    ordered: list[str] = []
-    for alias in variants:
-        if alias and alias not in seen:
-            seen.add(alias)
-            ordered.append(alias)
-    return ordered
+    }
+    if isinstance(payload, dict):
+        payload.update(payload_meta)
+        return payload
+    return {"data": payload, **payload_meta}
 
 
 def _parse_taapi_patterns_list(raw: str | None) -> list[str]:
@@ -179,15 +105,11 @@ def fetch_taapi_pattern_recognition(
     errors: dict[str, str] = {}
 
     for pattern_slug in patterns:
-        aliases = _build_indicator_aliases(pattern_slug)
         try:
             resp = fetch_taapi_indicator(
-                aliases[0],
-                indicator_aliases=aliases,
+                pattern_slug,
                 symbol=symbol,
                 interval=interval,
-                http_method="GET",
-                allow_get_fallback=False,
             )
             if isinstance(resp, dict):
                 resp.setdefault("_meta", {})["pattern"] = pattern_slug
@@ -219,18 +141,12 @@ def fetch_taapi_support_resistance(
     Accepts TAAPI_SUPPORT_RESISTANCE_ENDPOINT override for vendor-specific slugs.
     """
 
-    aliases = _build_indicator_aliases(
-        TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints",
-        extra_aliases=["pivot-points", "pivotPoints"],
-    )
+    endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
 
     return fetch_taapi_indicator(
-        aliases[0],
-        indicator_aliases=aliases,
+        endpoint,
         symbol=symbol,
         interval=interval,
-        http_method="GET",
-        allow_get_fallback=False,
     )
 
 # -----------------------------
