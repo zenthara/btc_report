@@ -41,6 +41,8 @@ ENABLE_TAAPI = os.getenv("ENABLE_TAAPI", "0")
 TAAPI_API_KEY = os.getenv("TAAPI_API_KEY") or os.getenv("TAAPI_SECRET")
 TAAPI_BASE_URL = os.getenv("TAAPI_BASE_URL", "https://api.taapi.io")
 TAAPI_EXCHANGE = os.getenv("TAAPI_EXCHANGE", "binance")
+TAAPI_PATTERN_ENDPOINT = os.getenv("TAAPI_PATTERN_ENDPOINT")
+TAAPI_SUPPORT_RESISTANCE_ENDPOINT = os.getenv("TAAPI_SUPPORT_RESISTANCE_ENDPOINT")
 
 # -------------------------------------------------
 # Timeframe → Minuten (global, konsistent)

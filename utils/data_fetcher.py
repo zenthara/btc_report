@@ -5,6 +5,7 @@ from typing import Optional
 import ccxt
 import pandas as pd
 import requests
+import re
 
 from utils.env_utils import (
     SYMBOL,
@@ -15,6 +16,8 @@ from utils.env_utils import (
     TAAPI_API_KEY,
     TAAPI_BASE_URL,
     TAAPI_EXCHANGE,
+    TAAPI_PATTERN_ENDPOINT,
+    TAAPI_SUPPORT_RESISTANCE_ENDPOINT,
 )
 from utils.timeframe_utils import tf_to_minutes
 
@@ -84,6 +87,7 @@ def fetch_taapi_indicator(
         payload_meta = {
             "_meta": {
                 "endpoint": endpoint_slug,
+                "aliases_tried": aliases,
                 "symbol": params["symbol"],
                 "interval": params["interval"],
                 "exchange": params["exchange"],
@@ -101,18 +105,62 @@ def fetch_taapi_indicator(
     raise RuntimeError("TAAPI-Anfrage fehlgeschlagen (kein Fehlerobjekt vorhanden)")
 
 
+def _build_indicator_aliases(primary: str, *, extra_aliases: list[str] | None = None) -> list[str]:
+    """Generate a robust set of TAAPI indicator endpoint aliases.
+
+    Handles camelCase, lowercase, dashed, and underscore variants. Accepts
+    optional extra aliases and ensures order is preserved without duplicates.
+    """
+
+    variants: list[str] = []
+    base = primary.strip()
+
+    if base:
+        # raw and lowercase
+        variants.extend([base, base.lower()])
+
+        # dashed/underscore to camel/lower
+        dashed_to_compact = re.sub(r"[-_]+", "", base)
+        variants.extend([dashed_to_compact, dashed_to_compact.lower()])
+
+        # camelCase → dashed
+        camel_to_dash = re.sub(r"(?<!^)(?=[A-Z])", "-", base).lower()
+        variants.append(camel_to_dash)
+
+        # fallback underscore variant
+        variants.append(camel_to_dash.replace("-", "_"))
+
+    if extra_aliases:
+        variants.extend(extra_aliases)
+
+    # remove duplicates while preserving order
+    seen = set()
+    ordered: list[str] = []
+    for alias in variants:
+        if alias and alias not in seen:
+            seen.add(alias)
+            ordered.append(alias)
+    return ordered
+
+
 def fetch_taapi_pattern_recognition(
     *, symbol: str | None = None, interval: str | None = None
 ):
     """
     Fetches TAAPI.io pattern recognition output for the configured symbol/timeframe.
     Uses a conservative timeout and surfaces HTTP errors for the caller to handle.
+    Accepts TAAPI_PATTERN_ENDPOINT override to support provider-specific slugs.
     """
 
-    # TAAPI endpoint uses camelCase; wir probieren mehrere Schreibweisen, falls der Provider variiert
+    # TAAPI endpoint uses camelCase; wir probieren mehrere Schreibweisen, ggf. ergänzt um Env-Override
+    aliases = _build_indicator_aliases(
+        TAAPI_PATTERN_ENDPOINT or "patternRecognition",
+        extra_aliases=["pattern-recognition", "patternrecognition", "pattern", "pr"],
+    )
+
     return fetch_taapi_indicator(
-        "patternRecognition",
-        indicator_aliases=["patternRecognition", "patternrecognition", "pattern-recognition"],
+        aliases[0],
+        indicator_aliases=aliases,
         symbol=symbol,
         interval=interval,
     )
@@ -124,12 +172,17 @@ def fetch_taapi_support_resistance(
     """
     Fetches TAAPI.io support & resistance levels.
     Returns raw JSON structure plus `_meta` for traceability.
+    Accepts TAAPI_SUPPORT_RESISTANCE_ENDPOINT override for vendor-specific slugs.
     """
 
-    # TAAPI endpoint uses camelCase; Alias-Varianten abklopfen
+    aliases = _build_indicator_aliases(
+        TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "supportResistance",
+        extra_aliases=["support-resistance", "supportresistance", "support_resistance", "sr"],
+    )
+
     return fetch_taapi_indicator(
-        "supportResistance",
-        indicator_aliases=["supportResistance", "supportresistance", "support-resistance"],
+        aliases[0],
+        indicator_aliases=aliases,
         symbol=symbol,
         interval=interval,
     )
