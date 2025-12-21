@@ -65,37 +65,50 @@ def fetch_taapi_bulk(
     exchange: str | None = None,
 ):
     """
-    Sendet einen einzelnen Bulk-Request an TAAPI.io und erlaubt bis zu 20 Berechnungen
-    pro Aufruf (gemäß Free-Plan-Limit: 1 Request pro 15 Sekunden).
-
-    `indicators` ist eine Liste von Konstrukten, die mindestens den Schlüssel
-    `indicator` enthalten. Symbol, Interval und Exchange werden, wenn nicht im
-    Konstrukt angegeben, aus den Standardwerten ergänzt.
+    Sendet einen einzelnen Bulk-Request an TAAPI.io (1 Request pro 15 Sekunden,
+    bis zu 20 Berechnungen). Der Request folgt der Dokumentation und übergibt
+    die "construct"-Liste als JSON-String im GET-Query.
     """
 
     if not TAAPI_API_KEY:
         raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
 
-    enriched_constructs: list[dict] = []
+    if not indicators:
+        raise ValueError("Es muss mindestens ein Indicator für den Bulk-Call angegeben werden")
+
+    default_exchange = exchange or TAAPI_EXCHANGE
+    default_symbol = symbol or SYMBOL
+    default_interval = interval or CANDLE_INTERVAL
+
+    indicator_entries: list[dict] = []
     for item in indicators:
         if "indicator" not in item:
             raise ValueError("Jedes Bulk-Konstrukt benötigt einen 'indicator'-Schlüssel")
-        construct = {
+
+        entry = {
             "indicator": item["indicator"],
-            "exchange": item.get("exchange") or exchange or TAAPI_EXCHANGE,
-            "symbol": item.get("symbol") or symbol or SYMBOL,
-            "interval": item.get("interval") or interval or CANDLE_INTERVAL,
+            "id": item.get("id") or item.get("indicator"),
         }
         params = item.get("params") or item.get("parameters")
         if isinstance(params, dict):
-            construct.update(params)
-        enriched_constructs.append(construct)
+            entry.update(params)
+        indicator_entries.append(entry)
+
+    construct_payload = [
+        {
+            "exchange": default_exchange,
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "indicators": indicator_entries,
+        }
+    ]
 
     url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
     waited_seconds = _enforce_taapi_rate_limit()
-    response = requests.post(
+
+    response = requests.get(
         url,
-        json={"secret": TAAPI_API_KEY, "construct": enriched_constructs},
+        params={"secret": TAAPI_API_KEY, "construct": json.dumps(construct_payload)},
         timeout=30,
     )
     response.raise_for_status()
@@ -106,10 +119,10 @@ def fetch_taapi_bulk(
             "endpoint": "bulk",
             "http_method": response.request.method,
             "rate_limit_wait_seconds": waited_seconds,
-            "requested_indicators": [c.get("indicator") for c in enriched_constructs],
-            "symbol": symbol or SYMBOL,
-            "interval": interval or CANDLE_INTERVAL,
-            "exchange": exchange or TAAPI_EXCHANGE,
+            "requested_indicators": [entry.get("indicator") for entry in indicator_entries],
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "exchange": default_exchange,
         }
     }
 
@@ -141,7 +154,7 @@ def fetch_taapi_pattern_recognition(
     if TAAPI_PATTERN_ENDPOINT:
         patterns = [TAAPI_PATTERN_ENDPOINT]
 
-    constructs = [{"indicator": slug} for slug in patterns]
+    constructs = [{"indicator": slug, "id": slug} for slug in patterns]
 
     response = fetch_taapi_bulk(
         constructs,
@@ -153,8 +166,13 @@ def fetch_taapi_pattern_recognition(
     pattern_payloads: list[dict] = []
 
     if isinstance(data_list, list):
-        for slug, entry in zip(patterns, data_list):
-            annotated = entry if isinstance(entry, dict) else {"value": entry}
+        for entry in data_list:
+            if not isinstance(entry, dict):
+                continue
+            slug = entry.get("id") or entry.get("indicator")
+            if slug not in patterns:
+                continue
+            annotated = entry.copy()
             annotated.setdefault("_meta", {})
             annotated["_meta"].update(
                 {
@@ -231,8 +249,8 @@ def fetch_taapi_pattern_and_sr_bulk(
 
     sr_endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
 
-    constructs = [{"indicator": slug} for slug in patterns]
-    constructs.append({"indicator": sr_endpoint})
+    constructs = [{"indicator": slug, "id": slug} for slug in patterns]
+    constructs.append({"indicator": sr_endpoint, "id": sr_endpoint})
 
     response = fetch_taapi_bulk(
         constructs,
@@ -245,8 +263,27 @@ def fetch_taapi_pattern_and_sr_bulk(
     sr_payload: dict | None = None
 
     if isinstance(data_list, list):
-        for slug, entry in zip(patterns, data_list[: len(patterns)]):
-            annotated = entry if isinstance(entry, dict) else {"value": entry}
+        for entry in data_list:
+            if not isinstance(entry, dict):
+                continue
+            slug = entry.get("id") or entry.get("indicator")
+            if slug == sr_endpoint:
+                sr_payload = entry.copy()
+                sr_payload.setdefault("_meta", {})
+                sr_payload["_meta"].update(
+                    {
+                        "endpoint": sr_endpoint,
+                        "symbol": symbol or SYMBOL,
+                        "interval": interval or CANDLE_INTERVAL,
+                        "exchange": TAAPI_EXCHANGE,
+                    }
+                )
+                continue
+
+            if slug not in patterns:
+                continue
+
+            annotated = entry.copy()
             annotated.setdefault("_meta", {})
             annotated["_meta"].update(
                 {
@@ -259,9 +296,13 @@ def fetch_taapi_pattern_and_sr_bulk(
             annotated.setdefault("pattern", slug)
             pattern_payloads.append(annotated)
 
-        if len(data_list) > len(patterns):
+        # Fallback: falls der SR-Eintrag kein ID-Feld hat, nutze Positions-Index
+        if sr_payload is None and len(data_list) > len(patterns):
             sr_entry = data_list[len(patterns)]
-            sr_payload = sr_entry if isinstance(sr_entry, dict) else {"value": sr_entry}
+            if isinstance(sr_entry, dict):
+                sr_payload = sr_entry.copy()
+            else:
+                sr_payload = {"value": sr_entry}
             sr_payload.setdefault("_meta", {})
             sr_payload["_meta"].update(
                 {
