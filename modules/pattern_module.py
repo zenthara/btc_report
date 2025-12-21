@@ -1,7 +1,7 @@
 import pandas as pd
 
 from modules.ModuleReport import ModuleReport
-from utils.env_utils import CANDLE_INTERVAL
+from utils.env_utils import CANDLE_INTERVAL, ENABLE_TAAPI, TAAPI_API_KEY
 from utils.report_utils import save_html_report, save_ai_report_entry
 
 
@@ -11,6 +11,8 @@ class PatternModule(ModuleReport):
         self.patterns = data.get("taapi_pattern_recognition")
         self.support_resistance = data.get("taapi_support_resistance")
         self.price_df = data.get("btc_price", pd.DataFrame())
+        self.pattern_error = data.get("taapi_pattern_recognition_error")
+        self.support_resistance_error = data.get("taapi_support_resistance_error")
 
     def _format_patterns(self) -> list[str]:
         if not self.patterns:
@@ -85,13 +87,23 @@ class PatternModule(ModuleReport):
         pattern_lines = self._format_patterns()
         sr_levels = self._format_support_resistance()
 
-        if not pattern_lines and not any(sr_levels.values()):
-            print("No TAAPI data available for PatternModule.")
-            return ""
+        status_notes = []
+        if ENABLE_TAAPI != "1":
+            status_notes.append("TAAPI ist deaktiviert (ENABLE_TAAPI != 1)")
+        elif not TAAPI_API_KEY:
+            status_notes.append("TAAPI_API_KEY/TAAPI_SECRET fehlt")
+        if self.pattern_error:
+            status_notes.append(f"Pattern-API Fehler: {self.pattern_error}")
+        if self.support_resistance_error:
+            status_notes.append(f"Support/Resistance-API Fehler: {self.support_resistance_error}")
+        if not pattern_lines and not any(sr_levels.values()) and not status_notes:
+            status_notes.append("Keine TAAPI-Daten geliefert (weder Pattern noch S/R)")
 
         bullet_patterns = "<ul>" + "".join(f"<li>{p}</li>" for p in pattern_lines) + "</ul>" if pattern_lines else "<p class='small'>Keine Pattern gemeldet.</p>"
         support_html = "<ul>" + "".join(f"<li>{lvl}</li>" for lvl in sr_levels["support"]) + "</ul>" if sr_levels["support"] else "<p class='small'>Keine Supports geliefert.</p>"
         resistance_html = "<ul>" + "".join(f"<li>{lvl}</li>" for lvl in sr_levels["resistance"]) + "</ul>" if sr_levels["resistance"] else "<p class='small'>Keine Resistances geliefert.</p>"
+
+        status_html = "<ul>" + "".join(f"<li>{note}</li>" for note in status_notes) + "</ul>" if status_notes else "<p class='small'>TAAPI aktiviert, keine Fehler gemeldet.</p>"
 
         chart_texts = [
             {
@@ -104,6 +116,11 @@ class PatternModule(ModuleReport):
                 "text": f"<h4>Support</h4>{support_html}<h4>Resistance</h4>{resistance_html}",
                 "chart_path": None,
             },
+            {
+                "title": "TAAPI Status",
+                "text": status_html,
+                "chart_path": None,
+            },
         ]
 
         html_path = save_html_report("PatternModule", chart_texts)
@@ -114,6 +131,18 @@ class PatternModule(ModuleReport):
         pattern_lines = self._format_patterns()
         sr_levels = self._format_support_resistance()
 
+        status_notes = []
+        if ENABLE_TAAPI != "1":
+            status_notes.append("TAAPI deaktiviert (ENABLE_TAAPI != 1)")
+        elif not TAAPI_API_KEY:
+            status_notes.append("TAAPI_API_KEY/TAAPI_SECRET fehlt")
+        if self.pattern_error:
+            status_notes.append(f"Pattern-API Fehler: {self.pattern_error}")
+        if self.support_resistance_error:
+            status_notes.append(f"Support/Resistance-API Fehler: {self.support_resistance_error}")
+        if not pattern_lines and not any(sr_levels.values()) and not status_notes:
+            status_notes.append("Keine TAAPI-Daten zurückgegeben")
+
         module_report = {
             "module_meta": {
                 "name": "PatternModule",
@@ -123,6 +152,8 @@ class PatternModule(ModuleReport):
                 "data_quality": {
                     "has_patterns": bool(pattern_lines),
                     "has_support_resistance": any(sr_levels.values()),
+                    "taapi_enabled": ENABLE_TAAPI == "1",
+                    "taapi_key_present": bool(TAAPI_API_KEY),
                 },
             },
             "facts": [],
@@ -141,6 +172,11 @@ class PatternModule(ModuleReport):
                 f"Support-Zonen: {', '.join(sr_levels.get('support', []))} | "
                 f"Resistance-Zonen: {', '.join(sr_levels.get('resistance', []))}"
             )
+        if status_notes:
+            module_report["features"].append({"key": "taapi_status", "value": status_notes})
+            module_report["text"]["status_de"] = " | ".join(status_notes)
+        elif not module_report["text"]:
+            module_report["text"]["status_de"] = "TAAPI aktiviert, keine Fehler gemeldet."
 
         save_ai_report_entry("PatternModule", module_report)
         return module_report
