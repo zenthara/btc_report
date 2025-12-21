@@ -239,60 +239,68 @@ def fetch_taapi_support_resistance(
     *, symbol: str | None = None, interval: str | None = None
 ):
     """
-    Holt Support/Resistance über das Pivot-Points-Endpoint per Bulk-Request.
-    Wird intern von `fetch_taapi_pattern_and_sr_bulk` genutzt, bleibt aber als
-    Wrapper für Kompatibilität erhalten, falls separat benötigt.
+    Holt Support/Resistance über das Pivot-Points-Endpoint (GET) und loggt
+    die vollständige Anfrage/Antwort (mit maskiertem Secret).
     """
 
     endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
-    constructs = [{"indicator": endpoint}]
+    default_exchange = TAAPI_EXCHANGE
+    default_symbol = symbol or SYMBOL
+    default_interval = interval or CANDLE_INTERVAL
+
+    if not TAAPI_API_KEY:
+        raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
+
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/{endpoint}"
+    params = {
+        "secret": TAAPI_API_KEY,
+        "exchange": default_exchange,
+        "symbol": default_symbol,
+        "interval": default_interval,
+    }
+
+    waited_seconds = _enforce_taapi_rate_limit()
+    masked_secret = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else TAAPI_API_KEY
     print(
         "[TAAPI][S/R] Request vorbereiten:",
-        f"endpoint={endpoint}",
-        f"symbol={symbol or SYMBOL}",
-        f"interval={interval or CANDLE_INTERVAL}",
-        f"constructs={constructs}",
-    )
-    response = fetch_taapi_bulk(
-        constructs,
-        symbol=symbol,
-        interval=interval,
+        f"URL={url}",
+        f"secret={masked_secret}",
+        f"exchange={default_exchange}",
+        f"symbol={default_symbol}",
+        f"interval={default_interval}",
+        f"warte={waited_seconds:.2f}s",
     )
 
-    response_meta = response.get("_meta", {}) if isinstance(response, dict) else {}
+    response = requests.get(url, params=params, timeout=30)
+    masked_url = _mask_taapi_secret(response.url)
     print(
-        "[TAAPI][S/R] Bulk-Response (raw):",
-        f"status={response_meta.get('response_status')}",
-        f"url={_mask_taapi_secret(response_meta.get('request_url'))}",
-        f"text_preview={response_meta.get('response_text_preview')}",
+        "[TAAPI][S/R] Antwort erhalten:",
+        f"Status={response.status_code}",
+        f"Methode={response.request.method}",
+        f"URL={masked_url}",
+    )
+    print("[TAAPI][S/R] Response-Body (gekürzt):", response.text[:500])
+    response.raise_for_status()
+
+    payload = response.json()
+    annotated = payload if isinstance(payload, dict) else {"result": payload}
+    annotated.setdefault("_meta", {})
+    annotated["_meta"].update(
+        {
+            "endpoint": endpoint,
+            "http_method": response.request.method,
+            "request_url": response.url,
+            "request_url_masked": masked_url,
+            "response_status": response.status_code,
+            "response_text_preview": response.text[:500],
+            "rate_limit_wait_seconds": waited_seconds,
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "exchange": default_exchange,
+        }
     )
 
-    data_list = response.get("data") if isinstance(response, dict) else None
-    if isinstance(data_list, list) and data_list:
-        entry = data_list[0]
-        annotated = entry if isinstance(entry, dict) else {"value": entry}
-        annotated.setdefault("_meta", {})
-        annotated["_meta"].update(
-            {
-                "endpoint": endpoint,
-                "symbol": symbol or SYMBOL,
-                "interval": interval or CANDLE_INTERVAL,
-                "exchange": TAAPI_EXCHANGE,
-            }
-        )
-        print(
-            "[TAAPI][S/R] Antwort verarbeitet:",
-            f"endpoint={endpoint}",
-            f"keys={list(annotated.keys())}",
-            f"meta={annotated.get('_meta')}",
-        )
-        return annotated
-    print(
-        "[TAAPI][S/R] Keine S/R-Daten im Response gefunden:",
-        f"endpoint={endpoint}",
-        f"raw_keys={(list(response.keys()) if isinstance(response, dict) else type(response))}",
-    )
-    return response
+    return annotated
 
 
 def fetch_taapi_pattern_and_sr_bulk(
@@ -528,22 +536,21 @@ def fetch_all_data() -> dict:
     # -----------------------------
     if ENABLE_TAAPI == "1" and TAAPI_API_KEY:
         try:
-            bundle = fetch_taapi_pattern_and_sr_bulk()
-            pattern_payload = bundle.get("patterns")
+            pattern_payload = fetch_taapi_pattern_recognition()
             if pattern_payload:
                 data["taapi_pattern_recognition"] = pattern_payload
-                if pattern_payload.get("errors"):
+                if isinstance(pattern_payload, dict) and pattern_payload.get("errors"):
                     data["taapi_pattern_recognition_error"] = "; ".join(
                         f"{k}: {v}" for k, v in pattern_payload["errors"].items()
                     )
-
-            sr_payload = bundle.get("support_resistance")
-            if sr_payload:
-                data["taapi_support_resistance"] = sr_payload
-            elif bundle.get("raw_response"):
-                data["taapi_support_resistance_error"] = "Keine S/R-Daten im TAAPI-Bulk-Response"
         except Exception as e:
             data["taapi_pattern_recognition_error"] = str(e)
+
+        try:
+            sr_payload = fetch_taapi_support_resistance()
+            if sr_payload:
+                data["taapi_support_resistance"] = sr_payload
+        except Exception as e:
             data["taapi_support_resistance_error"] = str(e)
 
     # -----------------------------

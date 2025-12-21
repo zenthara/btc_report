@@ -63,6 +63,16 @@ class PatternModule(ModuleReport):
                 raw_levels = self.support_resistance.get("levels")
             elif isinstance(self.support_resistance.get("value"), list):
                 raw_levels = self.support_resistance.get("value")
+            elif isinstance(self.support_resistance.get("result"), dict):
+                result = self.support_resistance.get("result", {})
+                # Pivot-Points liefern r1-3 und s1-3
+                resistance_keys = [k for k in result if k.lower().startswith("r")]
+                support_keys = [k for k in result if k.lower().startswith("s")]
+                for key in sorted(resistance_keys):
+                    levels["resistance"].append(f"{key.upper()}: {result.get(key):,.2f}")
+                for key in sorted(support_keys):
+                    levels["support"].append(f"{key.upper()}: {result.get(key):,.2f}")
+                return levels
             else:
                 raw_levels = [self.support_resistance]
         elif isinstance(self.support_resistance, list):
