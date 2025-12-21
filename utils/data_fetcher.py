@@ -1,4 +1,6 @@
+import json
 import os
+import time
 from datetime import datetime, timezone
 import math
 from typing import Optional
@@ -6,7 +8,19 @@ import ccxt
 import pandas as pd
 import requests
 
-from utils.env_utils import SYMBOL, CANDLE_INTERVAL, CANDLE_COUNT, FNG_DAYS
+from utils.env_utils import (
+    SYMBOL,
+    CANDLE_INTERVAL,
+    CANDLE_COUNT,
+    FNG_DAYS,
+    ENABLE_TAAPI,
+    TAAPI_API_KEY,
+    TAAPI_BASE_URL,
+    TAAPI_EXCHANGE,
+    TAAPI_PATTERN_ENDPOINT,
+    TAAPI_SUPPORT_RESISTANCE_ENDPOINT,
+    TAAPI_PATTERNS,
+)
 from utils.timeframe_utils import tf_to_minutes
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -14,6 +28,404 @@ FINNHUB_TOKEN_ENV = "FINNHUB_API_KEY"
 FRED_BASE = "https://api.stlouisfed.org/fred"
 FRED_API_KEY_ENV = "FRED_API_KEY"
 FNG_API_URL = "https://api.alternative.me/fng/"
+
+
+# -----------------------------
+# TAAPI.io helper
+# -----------------------------
+_TAAPI_RATE_LIMIT_SECONDS = 15
+_last_taapi_call_monotonic: float | None = None
+
+
+def _mask_taapi_secret(text: str | None) -> str | None:
+    if not text:
+        return text
+    if not TAAPI_API_KEY:
+        return text
+    if TAAPI_API_KEY in text:
+        masked = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else "***"
+        return text.replace(TAAPI_API_KEY, masked)
+    return text
+
+
+def _enforce_taapi_rate_limit() -> float:
+    """Ensure we do not exceed 1 TAAPI request per 15 seconds."""
+
+    global _last_taapi_call_monotonic
+
+    waited = 0.0
+    now = time.monotonic()
+
+    if _last_taapi_call_monotonic is not None:
+        elapsed = now - _last_taapi_call_monotonic
+        remaining = _TAAPI_RATE_LIMIT_SECONDS - elapsed
+        if remaining > 0:
+            time.sleep(remaining)
+            waited = remaining
+            now = time.monotonic()
+
+    _last_taapi_call_monotonic = now
+    return waited
+
+
+def fetch_taapi_bulk(
+    indicators: list[dict],
+    *,
+    symbol: str | None = None,
+    interval: str | None = None,
+    exchange: str | None = None,
+):
+    """
+    Sendet einen einzelnen Bulk-Request an TAAPI.io (1 Request pro 15 Sekunden,
+    bis zu 20 Berechnungen). Der Request folgt der Dokumentation und übergibt
+    die "construct"-Liste als JSON-String im GET-Query.
+    """
+
+    if not TAAPI_API_KEY:
+        raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
+
+    if not indicators:
+        raise ValueError("Es muss mindestens ein Indicator für den Bulk-Call angegeben werden")
+
+    default_exchange = exchange or TAAPI_EXCHANGE
+    default_symbol = symbol or SYMBOL
+    default_interval = interval or CANDLE_INTERVAL
+
+    indicator_entries: list[dict] = []
+    for item in indicators:
+        if "indicator" not in item:
+            raise ValueError("Jedes Bulk-Konstrukt benötigt einen 'indicator'-Schlüssel")
+
+        entry = {
+            "indicator": item["indicator"],
+            "id": item.get("id") or item.get("indicator"),
+        }
+        params = item.get("params") or item.get("parameters")
+        if isinstance(params, dict):
+            entry.update(params)
+        indicator_entries.append(entry)
+
+    construct_payload = [
+        {
+            "exchange": default_exchange,
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "indicators": indicator_entries,
+        }
+    ]
+
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/bulk"
+    waited_seconds = _enforce_taapi_rate_limit()
+
+    masked_secret = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else TAAPI_API_KEY
+    construct_json = json.dumps(construct_payload)
+    print(
+        "[TAAPI] Bulk-Request vorbereiten:",
+        f"URL={url}",
+        f"secret={masked_secret}",
+        f"exchange={default_exchange}",
+        f"symbol={default_symbol}",
+        f"interval={default_interval}",
+        f"indicators={[entry.get('indicator') for entry in indicator_entries]}",
+        f"construct={construct_json}",
+        f"warte={waited_seconds:.2f}s",
+    )
+
+    response = requests.post(
+        url,
+        json={"secret": TAAPI_API_KEY, "construct": construct_payload},
+        timeout=30,
+    )
+    print(
+        "[TAAPI] Antwort erhalten:",
+        f"Status={response.status_code}",
+        f"Methode={response.request.method}",
+        f"URL={_mask_taapi_secret(response.url)}",
+    )
+    print("[TAAPI] Response-Body (gekürzt):", response.text[:500])
+    response.raise_for_status()
+
+    payload = response.json()
+    meta = {
+        "_meta": {
+            "endpoint": "bulk",
+            "http_method": response.request.method,
+            "request_url": response.url,
+            "request_url_masked": _mask_taapi_secret(response.url),
+            "response_status": response.status_code,
+            "response_text_preview": response.text[:500],
+            "rate_limit_wait_seconds": waited_seconds,
+            "requested_indicators": [entry.get("indicator") for entry in indicator_entries],
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "exchange": default_exchange,
+        }
+    }
+
+    if isinstance(payload, dict):
+        payload.update(meta)
+        payload.setdefault("data", payload.get("value"))
+        return payload
+    return {"data": payload, **meta}
+
+
+def _parse_taapi_patterns_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    return [p.strip() for p in raw.split(",") if p.strip()]
+
+
+def fetch_taapi_pattern_recognition(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Holt mehrere Pattern-Erkennungen in **einem** Bulk-Request (max. 20 Berechnungen)
+    und reduziert so die Anzahl der API-Calls auf 1 pro 15 Sekunden.
+    """
+
+    patterns_from_env = _parse_taapi_patterns_list(TAAPI_PATTERNS)
+    patterns: list[str] = patterns_from_env or ["breakaway"]
+
+    # Allow a single endpoint override to replace the first pattern
+    if TAAPI_PATTERN_ENDPOINT:
+        patterns = [TAAPI_PATTERN_ENDPOINT]
+
+    constructs = [{"indicator": slug, "id": slug} for slug in patterns]
+
+    response = fetch_taapi_bulk(
+        constructs,
+        symbol=symbol,
+        interval=interval,
+    )
+
+    data_list = response.get("data") if isinstance(response, dict) else None
+    pattern_payloads: list[dict] = []
+
+    if isinstance(data_list, list):
+        for entry in data_list:
+            if not isinstance(entry, dict):
+                continue
+            slug = entry.get("id") or entry.get("indicator")
+            if slug not in patterns:
+                continue
+            annotated = entry.copy()
+            annotated.setdefault("_meta", {})
+            annotated["_meta"].update(
+                {
+                    "pattern": slug,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
+            )
+            annotated.setdefault("pattern", slug)
+            pattern_payloads.append(annotated)
+
+    return {
+        "patterns": pattern_payloads,
+        "errors": response.get("errors") if isinstance(response, dict) else {},
+        "_meta": {
+            "requested_patterns": patterns,
+            "symbol": symbol or SYMBOL,
+            "interval": interval or CANDLE_INTERVAL,
+            "exchange": TAAPI_EXCHANGE,
+            "rate_limit_wait_seconds": response.get("_meta", {}).get("rate_limit_wait_seconds") if isinstance(response, dict) else None,
+            "http_method": response.get("_meta", {}).get("http_method") if isinstance(response, dict) else None,
+        },
+    }
+
+
+def fetch_taapi_support_resistance(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Holt Support/Resistance über das Pivot-Points-Endpoint (GET) und loggt
+    die vollständige Anfrage/Antwort (mit maskiertem Secret).
+    """
+
+    endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
+    default_exchange = TAAPI_EXCHANGE
+    default_symbol = symbol or SYMBOL
+    default_interval = interval or CANDLE_INTERVAL
+
+    if not TAAPI_API_KEY:
+        raise ValueError("TAAPI_API_KEY (oder TAAPI_SECRET) fehlt; Env setzen, um TAAPI.io zu nutzen")
+
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/{endpoint}"
+    params = {
+        "secret": TAAPI_API_KEY,
+        "exchange": default_exchange,
+        "symbol": default_symbol,
+        "interval": default_interval,
+    }
+
+    waited_seconds = _enforce_taapi_rate_limit()
+    masked_secret = (TAAPI_API_KEY[:6] + "…") if len(TAAPI_API_KEY) > 6 else TAAPI_API_KEY
+    print(
+        "[TAAPI][S/R] Request vorbereiten:",
+        f"URL={url}",
+        f"secret={masked_secret}",
+        f"exchange={default_exchange}",
+        f"symbol={default_symbol}",
+        f"interval={default_interval}",
+        f"warte={waited_seconds:.2f}s",
+    )
+
+    response = requests.get(url, params=params, timeout=30)
+    masked_url = _mask_taapi_secret(response.url)
+    print(
+        "[TAAPI][S/R] Antwort erhalten:",
+        f"Status={response.status_code}",
+        f"Methode={response.request.method}",
+        f"URL={masked_url}",
+    )
+    print("[TAAPI][S/R] Response-Body (gekürzt):", response.text[:500])
+    response.raise_for_status()
+
+    payload = response.json()
+    annotated = payload if isinstance(payload, dict) else {"result": payload}
+    annotated.setdefault("_meta", {})
+    annotated["_meta"].update(
+        {
+            "endpoint": endpoint,
+            "http_method": response.request.method,
+            "request_url": response.url,
+            "request_url_masked": masked_url,
+            "response_status": response.status_code,
+            "response_text_preview": response.text[:500],
+            "rate_limit_wait_seconds": waited_seconds,
+            "symbol": default_symbol,
+            "interval": default_interval,
+            "exchange": default_exchange,
+        }
+    )
+
+    return annotated
+
+
+def fetch_taapi_pattern_and_sr_bulk(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Holt Pattern-Erkennung **und** Pivot-Point-Support/Resistance in einem einzigen
+    Bulk-Request, um das Free-Plan-Limit (1 Request pro 15s, bis zu 20 Kalkulationen)
+    strikt einzuhalten.
+    """
+
+    patterns_from_env = _parse_taapi_patterns_list(TAAPI_PATTERNS)
+    patterns: list[str] = patterns_from_env or ["breakaway"]
+    if TAAPI_PATTERN_ENDPOINT:
+        patterns = [TAAPI_PATTERN_ENDPOINT]
+
+    sr_endpoint = TAAPI_SUPPORT_RESISTANCE_ENDPOINT or "pivotpoints"
+
+    constructs = [{"indicator": slug, "id": slug} for slug in patterns]
+    constructs.append({"indicator": sr_endpoint, "id": sr_endpoint})
+
+    response = fetch_taapi_bulk(
+        constructs,
+        symbol=symbol,
+        interval=interval,
+    )
+
+    response_meta = response.get("_meta", {}) if isinstance(response, dict) else {}
+    print(
+        "[TAAPI][S/R] Bulk-Response (raw):",
+        f"status={response_meta.get('response_status')}",
+        f"url={_mask_taapi_secret(response_meta.get('request_url'))}",
+        f"text_preview={response_meta.get('response_text_preview')}",
+    )
+
+    data_list = response.get("data") if isinstance(response, dict) else None
+    pattern_payloads: list[dict] = []
+    sr_payload: dict | None = None
+
+    if isinstance(data_list, list):
+        for entry in data_list:
+            if not isinstance(entry, dict):
+                continue
+            slug = entry.get("id") or entry.get("indicator")
+            if slug == sr_endpoint:
+                sr_payload = entry.copy()
+                sr_payload.setdefault("_meta", {})
+                sr_payload["_meta"].update(
+                    {
+                        "endpoint": sr_endpoint,
+                        "symbol": symbol or SYMBOL,
+                        "interval": interval or CANDLE_INTERVAL,
+                        "exchange": TAAPI_EXCHANGE,
+                    }
+                )
+                print(
+                    "[TAAPI][S/R] Bulk-Antwort verarbeitet:",
+                    f"endpoint={sr_endpoint}",
+                    f"keys={list(sr_payload.keys())}",
+                    f"meta={sr_payload.get('_meta')}",
+                )
+                continue
+
+            if slug not in patterns:
+                continue
+
+            annotated = entry.copy()
+            annotated.setdefault("_meta", {})
+            annotated["_meta"].update(
+                {
+                    "pattern": slug,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
+            )
+            annotated.setdefault("pattern", slug)
+            pattern_payloads.append(annotated)
+
+        # Fallback: falls der SR-Eintrag kein ID-Feld hat, nutze Positions-Index
+        if sr_payload is None and len(data_list) > len(patterns):
+            sr_entry = data_list[len(patterns)]
+            if isinstance(sr_entry, dict):
+                sr_payload = sr_entry.copy()
+            else:
+                sr_payload = {"value": sr_entry}
+            sr_payload.setdefault("_meta", {})
+            sr_payload["_meta"].update(
+                {
+                    "endpoint": sr_endpoint,
+                    "symbol": symbol or SYMBOL,
+                    "interval": interval or CANDLE_INTERVAL,
+                    "exchange": TAAPI_EXCHANGE,
+                }
+            )
+            print(
+                "[TAAPI][S/R] Bulk-Fallback genutzt:",
+                f"endpoint={sr_endpoint}",
+                f"keys={list(sr_payload.keys())}",
+                f"meta={sr_payload.get('_meta')}",
+            )
+
+    if sr_payload is None:
+        print(
+            "[TAAPI][S/R] Keine S/R-Daten im Bulk-Response gefunden:",
+            f"endpoint={sr_endpoint}",
+            f"raw_keys={(list(response.keys()) if isinstance(response, dict) else type(response))}",
+        )
+
+    return {
+        "patterns": {
+            "patterns": pattern_payloads,
+            "errors": response.get("errors") if isinstance(response, dict) else {},
+            "_meta": {
+                "requested_patterns": patterns,
+                "symbol": symbol or SYMBOL,
+                "interval": interval or CANDLE_INTERVAL,
+                "exchange": TAAPI_EXCHANGE,
+                "rate_limit_wait_seconds": response.get("_meta", {}).get("rate_limit_wait_seconds") if isinstance(response, dict) else None,
+                "http_method": response.get("_meta", {}).get("http_method") if isinstance(response, dict) else None,
+            },
+        },
+        "support_resistance": sr_payload,
+        "raw_response": response,
+    }
 
 # -----------------------------
 # Existing: BTC price + FNG
@@ -118,6 +530,28 @@ def fetch_all_data() -> dict:
     oi_period = nearest_supported_timeframe(CANDLE_INTERVAL, ALLOWED_OI_PERIODS)
     data["open_interest"] = fetch_binance_open_interest_hist(symbol_futures, period=oi_period, limit=CANDLE_COUNT)
     data["open_interest"].attrs["source_period"] = oi_period
+
+    # -----------------------------
+    # TAAPI.io (optional Pattern/S&R)
+    # -----------------------------
+    if ENABLE_TAAPI == "1" and TAAPI_API_KEY:
+        try:
+            pattern_payload = fetch_taapi_pattern_recognition()
+            if pattern_payload:
+                data["taapi_pattern_recognition"] = pattern_payload
+                if isinstance(pattern_payload, dict) and pattern_payload.get("errors"):
+                    data["taapi_pattern_recognition_error"] = "; ".join(
+                        f"{k}: {v}" for k, v in pattern_payload["errors"].items()
+                    )
+        except Exception as e:
+            data["taapi_pattern_recognition_error"] = str(e)
+
+        try:
+            sr_payload = fetch_taapi_support_resistance()
+            if sr_payload:
+                data["taapi_support_resistance"] = sr_payload
+        except Exception as e:
+            data["taapi_support_resistance_error"] = str(e)
 
     # -----------------------------
     # Finnhub (News + Macro)

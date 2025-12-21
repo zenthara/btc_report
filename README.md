@@ -8,6 +8,7 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `PriceModule`: Berechnet RSI, MACD, ATR und erstellt Preis-/Indikator-Charts sowie AI-Berichte.
   - `LiquidationModule`: Aggregiert Liquidationen, Funding Rate und Open Interest, liefert Visualisierungen und KI-Insights.
   - `SqueezeModule`: Erkennt mögliche Short/Long-Squeezes aus Funding/Open-Interest/Preisrelationen.
+  - `PatternModule`: Bindet TAAPI.io für Chart-Pattern- und Support-/Resistance-Signale ein (optional via `ENABLE_TAAPI`).
   - `MacroModule`: Bezieht M2, Fed-Balance-Sheet und Zinsstrukturkurve, erstellt Diagramme und narrative Zusammenfassungen.
   - `FNGModule`: Analysiert den Fear & Greed Index historisch und für den aktuellen Tag.
 - **Report-Pipeline**: Erzeugt pro Modul Nutzerreports (HTML + PNG-Charts), strukturiert AI-Reports (JSON) und kombiniert alle Ergebnisse über `agent.facade.run_ai_agent` zu einer Gesamtübersicht.
@@ -27,6 +28,11 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `OPENAI_API_KEY` (optional `OPENAI_MODEL`, `OPENAI_TEMPERATURE`, `OPENAI_TIMEOUT_SECONDS`)
   - `FINNHUB_API_KEY` (für Krypto-News)
   - `FRED_API_KEY` (für Makrodaten)
+- `TAAPI_API_KEY` (optional; aktiviert mit `ENABLE_TAAPI=1` für PatternModule; synonym `TAAPI_SECRET`, ein einzelner Token – kein separates Secret)
+- `TAAPI_PATTERNS` (optional, kommasepariert) legt fest, welche Pattern-Indikatoren in einem Bulk-Call angefragt werden; Default: `breakaway,engulfing,hammer,shootingstar,doji`.
+- Support/Resistance nutzt das dokumentierte `pivotpoints`-GET-Endpoint separat; Override per `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` möglich.
+- Falls der Provider andere Slugs verwendet, können `TAAPI_PATTERN_ENDPOINT` (einzelner Override) und `TAAPI_SUPPORT_RESISTANCE_ENDPOINT` die Standard-Endpunkte überschreiben.
+- Free-Plan-Hinweis: 1 Request pro 15 Sekunden (bis zu 20 Berechnungen via Bulk). Der Code schickt einen Bulk-Request für Pattern (`POST https://api.taapi.io/bulk` mit JSON-Body `{"secret":"...","construct":[{"exchange":"binance","symbol":"BTC/USDT","interval":"1h","indicators":[{"indicator":"breakaway","id":"breakaway"}, ...]}]}`) **und** einen separaten GET für `pivotpoints`; vor **jeder** TAAPI-Anfrage wird 15 Sekunden gewartet, um das Limit einzuhalten.
 - Konfigurierbare Parameter via `.env` oder Umgebung:
   - Markt: `SYMBOL` (Default `BTC/USDT`), `CANDLE_INTERVAL` (Default `1d`), `CANDLE_COUNT`
   - Liquidationen: `LIQ_TF` (Default `2h`), `LIQ_LOOKBACK_DAYS`
