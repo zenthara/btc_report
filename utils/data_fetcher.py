@@ -116,12 +116,13 @@ def fetch_taapi_bulk(
         f"symbol={default_symbol}",
         f"interval={default_interval}",
         f"indicators={[entry.get('indicator') for entry in indicator_entries]}",
+        f"construct={construct_json}",
         f"warte={waited_seconds:.2f}s",
     )
 
-    response = requests.get(
+    response = requests.post(
         url,
-        params={"secret": TAAPI_API_KEY, "construct": construct_json},
+        json={"secret": TAAPI_API_KEY, "construct": construct_payload},
         timeout=30,
     )
     print(
