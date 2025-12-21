@@ -8,6 +8,7 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `PriceModule`: Berechnet RSI, MACD, ATR und erstellt Preis-/Indikator-Charts sowie AI-Berichte.
   - `LiquidationModule`: Aggregiert Liquidationen, Funding Rate und Open Interest, liefert Visualisierungen und KI-Insights.
   - `SqueezeModule`: Erkennt mögliche Short/Long-Squeezes aus Funding/Open-Interest/Preisrelationen.
+  - `PatternModule`: Bindet TAAPI.io für Chart-Pattern- und Support-/Resistance-Signale ein (optional via `ENABLE_TAAPI`).
   - `MacroModule`: Bezieht M2, Fed-Balance-Sheet und Zinsstrukturkurve, erstellt Diagramme und narrative Zusammenfassungen.
   - `FNGModule`: Analysiert den Fear & Greed Index historisch und für den aktuellen Tag.
 - **Report-Pipeline**: Erzeugt pro Modul Nutzerreports (HTML + PNG-Charts), strukturiert AI-Reports (JSON) und kombiniert alle Ergebnisse über `agent.facade.run_ai_agent` zu einer Gesamtübersicht.
@@ -27,6 +28,7 @@ Ein Python-Projekt, das täglich einen umfassenden Bitcoin-Marktbericht erzeugt.
   - `OPENAI_API_KEY` (optional `OPENAI_MODEL`, `OPENAI_TEMPERATURE`, `OPENAI_TIMEOUT_SECONDS`)
   - `FINNHUB_API_KEY` (für Krypto-News)
   - `FRED_API_KEY` (für Makrodaten)
+  - `TAAPI_SECRET` (optional; aktiviert mit `ENABLE_TAAPI=1` für PatternModule)
 - Konfigurierbare Parameter via `.env` oder Umgebung:
   - Markt: `SYMBOL` (Default `BTC/USDT`), `CANDLE_INTERVAL` (Default `1d`), `CANDLE_COUNT`
   - Liquidationen: `LIQ_TF` (Default `2h`), `LIQ_LOOKBACK_DAYS`

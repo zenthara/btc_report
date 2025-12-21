@@ -6,7 +6,16 @@ import ccxt
 import pandas as pd
 import requests
 
-from utils.env_utils import SYMBOL, CANDLE_INTERVAL, CANDLE_COUNT, FNG_DAYS
+from utils.env_utils import (
+    SYMBOL,
+    CANDLE_INTERVAL,
+    CANDLE_COUNT,
+    FNG_DAYS,
+    ENABLE_TAAPI,
+    TAAPI_SECRET,
+    TAAPI_BASE_URL,
+    TAAPI_EXCHANGE,
+)
 from utils.timeframe_utils import tf_to_minutes
 
 FINNHUB_BASE = "https://finnhub.io/api/v1"
@@ -14,6 +23,75 @@ FINNHUB_TOKEN_ENV = "FINNHUB_API_KEY"
 FRED_BASE = "https://api.stlouisfed.org/fred"
 FRED_API_KEY_ENV = "FRED_API_KEY"
 FNG_API_URL = "https://api.alternative.me/fng/"
+
+
+# -----------------------------
+# TAAPI.io helper
+# -----------------------------
+def fetch_taapi_indicator(
+    indicator: str,
+    *,
+    symbol: str | None = None,
+    interval: str | None = None,
+    exchange: str | None = None,
+    extra_params: dict | None = None,
+):
+    """
+    Generic TAAPI.io GET helper. Requires ENABLE_TAAPI=1 and TAAPI_SECRET.
+    Returns parsed JSON and enriches it with simple metadata.
+    """
+
+    if not TAAPI_SECRET:
+        raise ValueError("TAAPI_SECRET is missing; set env var to enable TAAPI.io")
+
+    params = {
+        "secret": TAAPI_SECRET,
+        "exchange": exchange or TAAPI_EXCHANGE,
+        "symbol": symbol or SYMBOL,
+        "interval": interval or CANDLE_INTERVAL,
+    }
+
+    if extra_params:
+        params.update(extra_params)
+
+    url = f"{TAAPI_BASE_URL.rstrip('/')}/{indicator}"
+    resp = requests.get(url, params=params, timeout=15)
+    resp.raise_for_status()
+    payload = resp.json()
+    payload_meta = {
+        "_meta": {
+            "endpoint": indicator,
+            "symbol": params["symbol"],
+            "interval": params["interval"],
+            "exchange": params["exchange"],
+        }
+    }
+    if isinstance(payload, dict):
+        payload.update(payload_meta)
+        return payload
+    return {"data": payload, **payload_meta}
+
+
+def fetch_taapi_pattern_recognition(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Fetches TAAPI.io pattern recognition output for the configured symbol/timeframe.
+    Uses a conservative timeout and surfaces HTTP errors for the caller to handle.
+    """
+
+    return fetch_taapi_indicator("patternrecognition", symbol=symbol, interval=interval)
+
+
+def fetch_taapi_support_resistance(
+    *, symbol: str | None = None, interval: str | None = None
+):
+    """
+    Fetches TAAPI.io support & resistance levels.
+    Returns raw JSON structure plus `_meta` for traceability.
+    """
+
+    return fetch_taapi_indicator("supportresistance", symbol=symbol, interval=interval)
 
 # -----------------------------
 # Existing: BTC price + FNG
@@ -118,6 +196,20 @@ def fetch_all_data() -> dict:
     oi_period = nearest_supported_timeframe(CANDLE_INTERVAL, ALLOWED_OI_PERIODS)
     data["open_interest"] = fetch_binance_open_interest_hist(symbol_futures, period=oi_period, limit=CANDLE_COUNT)
     data["open_interest"].attrs["source_period"] = oi_period
+
+    # -----------------------------
+    # TAAPI.io (optional Pattern/S&R)
+    # -----------------------------
+    if ENABLE_TAAPI == "1" and TAAPI_SECRET:
+        try:
+            data["taapi_pattern_recognition"] = fetch_taapi_pattern_recognition()
+        except Exception as e:
+            data["taapi_pattern_recognition_error"] = str(e)
+
+        try:
+            data["taapi_support_resistance"] = fetch_taapi_support_resistance()
+        except Exception as e:
+            data["taapi_support_resistance_error"] = str(e)
 
     # -----------------------------
     # Finnhub (News + Macro)

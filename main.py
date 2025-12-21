@@ -7,6 +7,7 @@ print("ENV CHECK:", os.getenv("LIQ_TF"), os.getenv("LIQ_LOOKBACK_DAYS"))
 from modules.macro_module import MacroModule
 from modules.fng_module import FNGModule
 from modules.liquidation_module import LiquidationModule
+from modules.pattern_module import PatternModule
 from modules.price_module import PriceModule
 from modules.sqeeze_module import SqueezeModule
 from utils.dashboard_builder import generate_index_html
@@ -23,6 +24,7 @@ def main():
         PriceModule(data),
         LiquidationModule(data),
         SqueezeModule(data),
+        PatternModule(data),
         MacroModule(data),
         FNGModule(data)
     ]

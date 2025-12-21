@@ -35,6 +35,12 @@ FNG_DAYS = int(os.getenv("FNG_DAYS", 365))
 LIQ_TF = os.getenv("LIQ_TF", "2h")
 LIQ_LOOKBACK_DAYS = int(os.getenv("LIQ_LOOKBACK_DAYS", 7))
 
+# TAAPI.io (optional Chart-Pattern-/S&R-Service)
+ENABLE_TAAPI = os.getenv("ENABLE_TAAPI", "0")
+TAAPI_SECRET = os.getenv("TAAPI_SECRET")
+TAAPI_BASE_URL = os.getenv("TAAPI_BASE_URL", "https://api.taapi.io")
+TAAPI_EXCHANGE = os.getenv("TAAPI_EXCHANGE", "binance")
+
 # -------------------------------------------------
 # Timeframe → Minuten (global, konsistent)
 # -------------------------------------------------
